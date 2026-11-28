@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,10 +7,12 @@ import {
   ScrollView,
   Platform,
 } from 'react-native';
-import { Wrench, ShoppingBag, ArrowUpRight } from 'lucide-react-native';
+import { Wrench, ShoppingBag, ArrowUpRight, KeyRound } from 'lucide-react-native';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { BUSINESS_CONFIG } from '../config/business.config';
+
+const REQUIRED_SECRET_TAPS = 5;
 
 export const HomePage: React.FC = () => {
   const { t } = useLanguage();
@@ -25,16 +27,35 @@ export const HomePage: React.FC = () => {
   } = useTheme();
 
   const [secretTap, setSecretTap] = useState(0);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSecretTap = () => {
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+
     const next = secretTap + 1;
-    if (next >= 5) {
+    if (next >= REQUIRED_SECRET_TAPS) {
       setSecretTap(0);
       setRoute(isOwnerAuthenticated ? 'owner' : 'owner_login');
-    } else {
-      setSecretTap(next);
+      return;
     }
+
+    setSecretTap(next);
+    resetTimerRef.current = setTimeout(() => {
+      setSecretTap(0);
+    }, 3000);
   };
+
+  const remainingTaps = REQUIRED_SECRET_TAPS - secretTap;
 
   return (
     <ScrollView
@@ -42,53 +63,82 @@ export const HomePage: React.FC = () => {
       contentContainerStyle={styles.contentContainer}
       showsVerticalScrollIndicator={false}
     >
-      {/* Top Header: Brand + Small Side Pill (Repair | Store) */}
+      {/* Top Header: Brand + Secret Entry Button + Mode Pill */}
       <View style={styles.topRow}>
-        <TouchableOpacity onPress={handleSecretTap} activeOpacity={0.9}>
+        <View style={{ gap: 2 }}>
           <Text style={[styles.brandText, { color: colors.text }]}>
             {BUSINESS_CONFIG.name}
           </Text>
-        </TouchableOpacity>
+          {secretTap > 0 && (
+            <Text style={styles.secretHint}>
+              {t(
+                `${remainingTaps} more tap${remainingTaps > 1 ? 's' : ''} for Owner`,
+                `ओनर लॉगिन के लिए ${remainingTaps} बार और टैप करें`
+              )}
+            </Text>
+          )}
+        </View>
 
-        <View
-          style={[
-            styles.modePill,
-            { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
-          ]}
-        >
+        <View style={styles.topRightGroup}>
           <TouchableOpacity
             style={[
-              styles.pillOpt,
-              customerMode === 'repair' && styles.pillActive,
+              styles.secretBtn,
+              {
+                backgroundColor: secretTap > 0 ? 'rgba(37, 99, 235, 0.10)' : colors.glassSurface,
+                borderColor: secretTap > 0 ? '#2563EB' : colors.glassBorder,
+              },
             ]}
-            onPress={() => setCustomerMode('repair')}
+            onPress={handleSecretTap}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            activeOpacity={0.75}
+            accessibilityLabel={t('Secret owner entry', 'सीक्रेट ओनर एंट्री')}
           >
-            <Text
-              style={[
-                styles.pillLabel,
-                { color: customerMode === 'repair' ? '#FFFFFF' : colors.textMuted },
-              ]}
-            >
-              {t('Repair', 'रिपेयर')}
-            </Text>
+            <KeyRound
+              size={14}
+              color={secretTap > 0 ? '#2563EB' : colors.textMuted}
+            />
           </TouchableOpacity>
 
-          <TouchableOpacity
+          <View
             style={[
-              styles.pillOpt,
-              customerMode === 'store' && styles.pillActive,
+              styles.modePill,
+              { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
             ]}
-            onPress={() => setCustomerMode('store')}
           >
-            <Text
+            <TouchableOpacity
               style={[
-                styles.pillLabel,
-                { color: customerMode === 'store' ? '#FFFFFF' : colors.textMuted },
+                styles.pillOpt,
+                customerMode === 'repair' && styles.pillActive,
               ]}
+              onPress={() => setCustomerMode('repair')}
             >
-              {t('Store', 'स्टोर')}
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[
+                  styles.pillLabel,
+                  { color: customerMode === 'repair' ? '#FFFFFF' : colors.textMuted },
+                ]}
+              >
+                {t('Repair', 'रिपेयर')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.pillOpt,
+                customerMode === 'store' && styles.pillActive,
+              ]}
+              onPress={() => setCustomerMode('store')}
+            >
+              <Text
+                style={[
+                  styles.pillLabel,
+                  { color: customerMode === 'store' ? '#FFFFFF' : colors.textMuted },
+                ]}
+              >
+                {t('Store', 'स्टोर')}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -116,7 +166,7 @@ export const HomePage: React.FC = () => {
         </Text>
       </View>
 
-      {/* Two Clean Glass Action Cards (No inner square box around icons) */}
+      {/* Two Clean Glass Action Cards */}
       <View style={styles.cardsStack}>
         <TouchableOpacity
           style={[
@@ -202,9 +252,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  topRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   brandText: {
     fontSize: 18,
     fontWeight: '800',
+  },
+  secretHint: {
+    color: '#2563EB',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  secretBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modePill: {
     flexDirection: 'row',
