@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -136,20 +136,23 @@ export const DesktopOverviewView: React.FC<{
     return { byId, byName };
   }, [safeItems]);
 
-  const getBillCostRupees = (b: any): number => {
-    const qty = Math.max(1, Number(b.qty || 1));
-    if (typeof b.costPricePaise === 'number') {
-      return (b.costPricePaise / 100) * qty;
-    }
-    if (b.productId && costLookup.byId[String(b.productId)] !== undefined) {
-      return costLookup.byId[String(b.productId)] * qty;
-    }
-    const nameKey = String(b.productName || '').toLowerCase();
-    if (nameKey && costLookup.byName[nameKey] !== undefined) {
-      return costLookup.byName[nameKey] * qty;
-    }
-    return 0;
-  };
+  const getBillCostRupees = useCallback(
+    (b: any): number => {
+      const qty = Math.max(1, Number(b.qty || 1));
+      if (typeof b.costPricePaise === 'number') {
+        return (b.costPricePaise / 100) * qty;
+      }
+      if (b.productId && costLookup.byId[String(b.productId)] !== undefined) {
+        return costLookup.byId[String(b.productId)] * qty;
+      }
+      const nameKey = String(b.productName || '').toLowerCase();
+      if (nameKey && costLookup.byName[nameKey] !== undefined) {
+        return costLookup.byName[nameKey] * qty;
+      }
+      return 0;
+    },
+    [costLookup]
+  );
 
   const todayStats = useMemo(() => {
     let salesRs = 0;
@@ -214,7 +217,7 @@ export const DesktopOverviewView: React.FC<{
       isCurrentMonth: thisMonthRev > 0,
       growthPct,
     };
-  }, [safeBills, currentMonthPrefix, prevMonthPrefix, costLookup]);
+  }, [safeBills, currentMonthPrefix, prevMonthPrefix, getBillCostRupees]);
 
   const filteredPeriodBills = useMemo(() => {
     if (period === 'custom') {
@@ -963,7 +966,7 @@ export const DesktopOverviewView: React.FC<{
           )}
         </View>
 
-        {/* Right (~35%): Revenue by Category + Sales by Channel (fitted cleanly with no awkward gap) */}
+        {/* Right (~35%): Revenue by Category + Sales by Channel */}
         <View style={styles.rightStackCol}>
           <View
             style={[
@@ -1109,7 +1112,9 @@ export const DesktopOverviewView: React.FC<{
                           channelHover === 'UPI' ? palette.blue : palette.border,
                       },
                     ]}
-                    onPress={() => setChannelHover('UPI')}
+                    onPress={() =>
+                      setChannelHover((prev) => (prev === 'UPI' ? null : 'UPI'))
+                    }
                   >
                     <View style={styles.inlineGap8}>
                       <Smartphone size={15} color={palette.blue} />
@@ -1131,7 +1136,9 @@ export const DesktopOverviewView: React.FC<{
                           channelHover === 'CASH' ? palette.green : palette.border,
                       },
                     ]}
-                    onPress={() => setChannelHover('CASH')}
+                    onPress={() =>
+                      setChannelHover((prev) => (prev === 'CASH' ? null : 'CASH'))
+                    }
                   >
                     <View style={styles.inlineGap8}>
                       <Banknote size={15} color={palette.green} />
