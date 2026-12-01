@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   Alert,
   Image,
   ScrollView,
+  Platform,
+  Modal,
 } from 'react-native';
 import {
   Search,
@@ -21,15 +23,17 @@ import {
   PackagePlus,
   Minus,
   RotateCcw,
-  ShoppingBag,
-  ArrowDownRight,
+  ShoppingBasket,
+  ArrowRight,
+  ArrowLeft,
+  Check,
+  CalendarDays,
+  Smartphone,
+  Banknote,
+  AlertTriangle,
 } from 'lucide-react-native';
 import { useLanguage } from '../../context/LanguageContext';
-import {
-  useInventory,
-  PaymentMode,
-  BillingRecord,
-} from '../../context/InventoryContext';
+import { useInventory } from '../../context/InventoryContext';
 import {
   openReceiptPdfOrPrint,
   sendReceiptToCustomerWhatsApp,
@@ -38,6 +42,8 @@ import {
   getAutoProductPhoto,
   ProductCategoryKey,
 } from '../../utils/catalogImages';
+
+type PaymentMode = 'UPI' | 'Cash';
 
 interface BillingPalette {
   card: string;
@@ -61,16 +67,23 @@ interface BillCartLine {
   warrantyInput: string;
 }
 
-const getTodayIso = (): string => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+const formatIsoDate = (dt: Date): string => {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 };
 
+const getTodayIso = (): string => formatIsoDate(new Date());
+
+const getYesterdayIso = (): string => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return formatIsoDate(d);
+};
+
 const getExpiryPreview = (dateStr: string, months: number): string => {
-  if (!months || months <= 0) return 'No Warranty';
+  if (!months || months <= 0) return '';
   const ms = Date.parse(dateStr);
   const dt = new Date(Number.isNaN(ms) ? Date.now() : ms);
   dt.setMonth(dt.getMonth() + months);
@@ -87,51 +100,55 @@ export const DesktopBillingView: React.FC<{
   shopPhone: string;
   billPrefix: string;
   autoWhatsappPrompt: boolean;
-}> = ({ palette, shopName, shopPhone, billPrefix, autoWhatsappPrompt }) => {
+}> = ({ palette, billPrefix, autoWhatsappPrompt }) => {
   const { t } = useLanguage();
-  const invCtx = useInventory() as any;
+  const invCtx = (typeof useInventory === 'function' ? useInventory() : {}) as any;
   const {
     items,
-    bills,
     customers,
     recordSaleAndBill,
     addNewProduct,
     isWarrantyExpired,
-  } = invCtx;
+  } = invCtx || {};
 
-  const rootScrollRef = useRef<any>(null);
-  const [billingAnchorY, setBillingAnchorY] = useState<number>(420);
-  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
-
+  const [currentStep, setCurrentStep] = useState<1 | 2>(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [billingCat, setBillingCat] = useState<'all' | ProductCategoryKey>('all');
   const [selectedProdId, setSelectedProdId] = useState<string>(items?.[0]?.id || 'p1');
-  const activeProd = (items || []).find((i: any) => i.id === selectedProdId) || items?.[0];
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
 
-  // Quick unlisted product drawer
+  // Quick unlisted item drawer
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickName, setQuickName] = useState('');
   const [quickRate, setQuickRate] = useState('');
   const [quickQty, setQuickQty] = useState('1');
   const [quickCategory, setQuickCategory] = useState<ProductCategoryKey>('other');
-  const [quickWarranty, setQuickWarranty] = useState('12');
+  const [quickWarranty, setQuickWarranty] = useState('0');
   const [saveQuickToStock, setSaveQuickToStock] = useState(true);
 
-  // Cart & Billing states
+  // Cart & Checkout state
   const [cartLines, setCartLines] = useState<BillCartLine[]>([]);
-  const [previewRateInput, setPreviewRateInput] = useState<string>('');
-  const [previewWarrantyInput, setPreviewWarrantyInput] = useState<string>('');
-
   const [billDate, setBillDate] = useState<string>(getTodayIso());
+  const [showCalendarPicker, setShowCalendarPicker] = useState(false);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
   const [custName, setCustName] = useState<string>('');
   const [custPhone, setCustPhone] = useState<string>('');
   const [custAddress, setCustAddress] = useState<string>('');
   const [paidInput, setPaidInput] = useState<string>('');
-  const [selectedBill, setSelectedBill] = useState<BillingRecord | null>(bills?.[0] || null);
+  const [formErrorMsg, setFormErrorMsg] = useState<string>('');
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [isSubmittingBill, setIsSubmittingBill] = useState(false);
+  const [confirmedBill, setConfirmedBill] = useState<any>(null);
 
   const formatINR = (paise: number) =>
     `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+  const showNotice = (title: string, msg: string) => {
+    setFormErrorMsg(msg);
+    if (Platform.OS !== 'web') {
+      Alert.alert(title, msg);
+    }
+  };
 
   const getProductPhotoSrc = (it: any): string => {
     const idKey = String(it?.id || it?.name || '');
@@ -145,14 +162,30 @@ export const DesktopBillingView: React.FC<{
     setBrokenThumbs((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
 
-  const scrollToFinalBilling = () => {
-    if (typeof rootScrollRef.current?.scrollTo === 'function') {
-      rootScrollRef.current.scrollTo({
-        y: Math.max(0, billingAnchorY - 12),
-        animated: true,
+  const calendarDays = useMemo(() => {
+    const parsed = Date.parse(billDate);
+    const base = new Date(Number.isNaN(parsed) ? Date.now() : parsed);
+    const year = base.getFullYear();
+    const month = base.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const totalDays = new Date(year, month + 1, 0).getDate();
+    const monthTitle = base.toLocaleDateString('en-IN', {
+      month: 'long',
+      year: 'numeric',
+    });
+
+    const cells: { day: number | null; iso: string }[] = [];
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ day: null, iso: '' });
+    }
+    for (let d = 1; d <= totalDays; d++) {
+      cells.push({
+        day: d,
+        iso: formatIsoDate(new Date(year, month, d)),
       });
     }
-  };
+    return { monthTitle, cells };
+  }, [billDate]);
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -161,39 +194,31 @@ export const DesktopBillingView: React.FC<{
       if (!catOk) return false;
       if (!q) return true;
       return (
-        it.name.toLowerCase().includes(q) ||
-        it.brand.toLowerCase().includes(q) ||
-        it.quality.toLowerCase().includes(q) ||
-        it.category.toLowerCase().includes(q)
+        String(it.name || '').toLowerCase().includes(q) ||
+        String(it.brand || '').toLowerCase().includes(q) ||
+        String(it.quality || '').toLowerCase().includes(q) ||
+        String(it.category || '').toLowerCase().includes(q)
       );
     });
   }, [items, searchQuery, billingCat]);
 
-  const handleSelectProduct = (prod: any) => {
-    setSelectedProdId(prod.id);
-    setPreviewRateInput(String((prod.sellPricePaise || 0) / 100));
-    setPreviewWarrantyInput(String(prod.warrantyMonths || 0));
-  };
-
   const addProductToCart = (prod: any, qtyToAdd = 1) => {
-    if (!prod) return;
+    if (!prod || (prod.currentStock || 0) <= 0) return;
     const defaultRate = String((prod.sellPricePaise || 0) / 100);
     const defaultWarranty = String(prod.warrantyMonths || 0);
     const existing = cartLines.find((x) => x.product.id === prod.id);
     const totalDesiredQty = (existing ? existing.qty : 0) + qtyToAdd;
 
     if (prod.currentStock < totalDesiredQty) {
-      Alert.alert(
-        t('Stock Limit Reached', 'स्टॉक सीमा पार'),
-        `${prod.name}: ${t('Only', 'केवल')} ${prod.currentStock} ${prod.unit} ${t('available in stock.', 'स्टॉक में मौजूद है।')}`
+      showNotice(
+        t('Stock Limit Reached', 'स्टॉक सीमा पूरी'),
+        `${prod.name}: ${t('Only', 'केवल')} ${prod.currentStock} ${prod.unit} ${t('available in stock.', 'स्टॉक में उपलब्ध है।')}`
       );
       return;
     }
 
+    setFormErrorMsg('');
     setSelectedProdId(prod.id);
-    setPreviewRateInput(defaultRate);
-    setPreviewWarrantyInput(defaultWarranty);
-
     setCartLines((prev) => {
       const idx = prev.findIndex((x) => x.product.id === prod.id);
       if (idx >= 0) {
@@ -222,10 +247,10 @@ export const DesktopBillingView: React.FC<{
           if (ln.key !== lineKey) return ln;
           const nextQty = ln.qty + delta;
           if (nextQty <= 0) return null;
-          if (delta > 0 && ln.product.currentStock < nextQty) {
-            Alert.alert(
+          if (delta > 0 && (ln.product?.currentStock || 0) < nextQty) {
+            showNotice(
               t('Stock Limit', 'स्टॉक सीमा'),
-              `${ln.product.name} ${t('has only', 'के पास केवल')} ${ln.product.currentStock} ${ln.product.unit} ${t('left.', 'बचे हैं।')}`
+              `${ln.product?.name} ${t('has only', 'के पास केवल')} ${ln.product?.currentStock} ${ln.product?.unit} ${t('left.', 'बचे हैं।')}`
             );
             return ln;
           }
@@ -253,14 +278,25 @@ export const DesktopBillingView: React.FC<{
     setCartLines((prev) => prev.filter((ln) => ln.key !== lineKey));
   };
 
-  const handleResetAll = () => {
+  const handleClearCart = () => {
+    if (cartLines.length === 0) return;
     setCartLines([]);
-    setPreviewRateInput('');
-    setPreviewWarrantyInput('');
+    setPaidInput('');
+    setFormErrorMsg('');
+  };
+
+  const handleStartNewBill = () => {
+    setCartLines([]);
     setCustName('');
     setCustPhone('');
     setCustAddress('');
     setPaidInput('');
+    setFormErrorMsg('');
+    setShowReviewModal(false);
+    setConfirmedBill(null);
+    setShowCalendarPicker(false);
+    setIsSubmittingBill(false);
+    setCurrentStep(1);
   };
 
   const handleQuickAddItem = () => {
@@ -270,9 +306,9 @@ export const DesktopBillingView: React.FC<{
     const war = Math.max(0, Number(quickWarranty) || 0);
 
     if (!cleanTitle || !Number.isFinite(rate) || rate <= 0) {
-      Alert.alert(
-        t('Missing Info', 'अधूरी जानकारी'),
-        t('Enter valid item name and selling price ₹.', 'सही नाम और बिक्री रेट डालें।')
+      showNotice(
+        t('Missing Details', 'जानकारी अधूरी है'),
+        t('Enter a valid item name and selling price.', 'सही सामान का नाम और बिक्री दर दर्ज करें।')
       );
       return;
     }
@@ -336,1051 +372,2384 @@ export const DesktopBillingView: React.FC<{
     setQuickName('');
     setQuickRate('');
     setQuickQty('1');
-    setQuickWarranty('12');
+    setQuickWarranty('0');
     setPaidInput('');
+    setFormErrorMsg('');
     setShowQuickAdd(false);
   };
-
-  const activeBillLines: BillCartLine[] = useMemo(() => {
-    if (cartLines.length > 0) return cartLines;
-    if (!activeProd) return [];
-    const defRate = String((activeProd.sellPricePaise || 0) / 100);
-    const defWar = String(activeProd.warrantyMonths || 0);
-    return [
-      {
-        key: `preview-${activeProd.id}`,
-        product: activeProd,
-        qty: 1,
-        rateInput: previewRateInput !== '' ? previewRateInput : defRate,
-        warrantyInput: previewWarrantyInput !== '' ? previewWarrantyInput : defWar,
-      },
-    ];
-  }, [cartLines, activeProd, previewRateInput, previewWarrantyInput]);
 
   const getLineRateNum = (ln: BillCartLine) => Math.max(0, Number(ln.rateInput) || 0);
   const getLineWarrantyNum = (ln: BillCartLine) =>
     Math.max(0, Number(ln.warrantyInput) || 0);
 
-  const subtotalBaseRupees = useMemo(
+  const totalQtyCount = useMemo(
+    () => cartLines.reduce((sum, ln) => sum + ln.qty, 0),
+    [cartLines]
+  );
+
+  const baseSubtotalRupees = useMemo(
     () =>
-      activeBillLines.reduce(
+      cartLines.reduce(
         (sum, ln) => sum + ln.qty * ((ln.product?.sellPricePaise || 0) / 100),
         0
       ),
-    [activeBillLines]
+    [cartLines]
   );
 
-  const liveTotalRupees = useMemo(
-    () => activeBillLines.reduce((sum, ln) => sum + ln.qty * getLineRateNum(ln), 0),
-    [activeBillLines]
+  const grandTotalRupees = useMemo(
+    () => cartLines.reduce((sum, ln) => sum + ln.qty * getLineRateNum(ln), 0),
+    [cartLines]
   );
 
-  const liveTotalPaise = Math.round(liveTotalRupees * 100);
+  const grandTotalPaise = Math.round(grandTotalRupees * 100);
   const paidRupees =
-    paidInput === '' ? liveTotalRupees : Math.max(0, Number(paidInput) || 0);
-  const dueRupees = Math.max(
+    paidInput === '' ? grandTotalRupees : Math.max(0, Number(paidInput) || 0);
+  const remainingRupees = Math.max(
     0,
-    Math.round((liveTotalRupees - paidRupees) * 100) / 100
+    Math.round((grandTotalRupees - paidRupees) * 100) / 100
   );
-  const rateDiff = Math.round((liveTotalRupees - subtotalBaseRupees) * 100) / 100;
+  const rateDiffRupees =
+    Math.round((grandTotalRupees - baseSubtotalRupees) * 100) / 100;
 
-  const handleConfirmSale = () => {
-    if (activeBillLines.length === 0) return;
+  const paymentStatusText =
+    remainingRupees <= 0
+      ? t('Paid in Full', 'पूरा भुगतान')
+      : paidRupees > 0
+      ? t('Partial Payment', 'आंशिक भुगतान')
+      : t('Unpaid / Due', 'बकाया');
+
+  const handleProceedToStep2 = () => {
+    if (cartLines.length === 0) {
+      showNotice(
+        t('Cart is Empty', 'कार्ट खाली है'),
+        t('Add at least one product to continue to billing.', 'बिलिंग पर जाने के लिए कम से कम एक सामान जोड़ें।')
+      );
+      return;
+    }
+    setFormErrorMsg('');
+    setConfirmedBill(null);
+    setCurrentStep(2);
+  };
+
+  // Step A: Validate & open Pre-Bill Product Confirmation Modal
+  const handleOpenBillReview = () => {
+    if (isSubmittingBill || cartLines.length === 0) return;
 
     const cleanName = custName.trim();
     const cleanPhone = custPhone.replace(/\D/g, '');
-    const cleanAddress = custAddress.trim();
 
     if (!cleanName || cleanPhone.length < 10) {
-      Alert.alert(
-        t('Name & Phone Required', 'ग्राहक का नाम और 10-अंकों का नंबर ज़रूरी है'),
+      showNotice(
+        t('Customer Details Required', 'ग्राहक विवरण ज़रूरी है'),
         t(
-          'Please enter Customer Name and a valid 10-digit Phone Number.',
-          'कृपया ग्राहक का नाम और सही 10-अंकों का मोबाइल नंबर दर्ज करें।'
+          'Please enter Customer Name and a valid 10-digit Phone / WhatsApp number.',
+          'कृपया ग्राहक का नाम और सही 10-अंकों का फ़ोन / व्हाट्सएप नंबर दर्ज करें।'
         )
       );
       return;
     }
 
-    let lastCreatedBill: BillingRecord | null = null;
-    let remainingPaid = paidRupees;
+    setFormErrorMsg('');
+    setShowReviewModal(true);
+  };
 
-    for (let i = 0; i < activeBillLines.length; i++) {
-      const ln = activeBillLines[i];
-      const lineRate = getLineRateNum(ln);
-      const lineWar = getLineWarrantyNum(ln);
-      const lineTotal = ln.qty * lineRate;
-      const linePaid = Math.min(lineTotal, Math.max(0, remainingPaid));
-      remainingPaid = Math.max(0, remainingPaid - linePaid);
+  // Step B: Final Bill Generation after owner confirms products & details
+  const handleExecuteConfirmedBill = () => {
+    if (isSubmittingBill || cartLines.length === 0) return;
 
-      const res = recordSaleAndBill({
-        productId: ln.product.id,
-        qty: ln.qty,
-        sellRateRupees: lineRate,
-        paidRupees: linePaid,
-        paymentMode,
-        billDateInput: billDate,
+    const cleanName = custName.trim();
+    const cleanPhone = custPhone.replace(/\D/g, '');
+    const cleanAddress = custAddress.trim();
+
+    setIsSubmittingBill(true);
+
+    try {
+      let lastCreatedBill: any = null;
+      let remainingPaid = paidRupees;
+      const combinedNames = cartLines
+        .map((x) => x.product?.name)
+        .filter(Boolean)
+        .join(', ');
+
+      for (let i = 0; i < cartLines.length; i++) {
+        const ln = cartLines[i];
+        const lineRate = getLineRateNum(ln);
+        const lineWar = getLineWarrantyNum(ln);
+        const lineTotal = ln.qty * lineRate;
+        const linePaid = Math.min(lineTotal, Math.max(0, remainingPaid));
+        remainingPaid = Math.max(0, remainingPaid - linePaid);
+
+        const res =
+          typeof recordSaleAndBill === 'function'
+            ? recordSaleAndBill({
+                productId: ln.product.id,
+                qty: ln.qty,
+                sellRateRupees: lineRate,
+                paidRupees: linePaid,
+                paymentMode,
+                billDateInput: billDate,
+                customerName: cleanName,
+                customerPhone: cleanPhone,
+                customerAddress: cleanAddress,
+                warrantyMonths: lineWar,
+              })
+            : { ok: true, bill: null };
+
+        if (res && res.ok === false) {
+          setShowReviewModal(false);
+          showNotice(
+            t('Billing Error', 'बिलिंग त्रुटि'),
+            res.message || t('Could not save bill.', 'बिल सेव नहीं हो सका।')
+          );
+          setIsSubmittingBill(false);
+          return;
+        }
+
+        if (res && res.bill) {
+          lastCreatedBill = {
+            ...res.bill,
+            billNo: `${(billPrefix || 'BILL').trim()}-${String(
+              res.bill.billNo || Date.now().toString().slice(-5)
+            ).replace(/^[A-Z]+-/, '')}`,
+          };
+        }
+      }
+
+      const finalBillObj = lastCreatedBill || {
+        id: `bill-${Date.now()}`,
+        billNo: `${(billPrefix || 'BILL').trim()}-${Date.now().toString().slice(-5)}`,
         customerName: cleanName,
         customerPhone: cleanPhone,
         customerAddress: cleanAddress,
-        warrantyMonths: lineWar,
-      });
+        productName: combinedNames || 'Counter Items',
+        qty: totalQtyCount,
+        totalPaise: grandTotalPaise,
+        paidPaise: Math.round(paidRupees * 100),
+        paymentMode,
+        billDate,
+        warrantyMonths: Math.max(0, ...cartLines.map(getLineWarrantyNum)),
+      };
 
-      if (!res.ok) {
-        Alert.alert(t('Billing Error', 'बिलिंग त्रुटि'), res.message || '');
-        return;
+      setShowReviewModal(false);
+      setConfirmedBill(finalBillObj);
+      setShowCalendarPicker(false);
+
+      if (autoWhatsappPrompt && finalBillObj.customerPhone) {
+        const stLabel =
+          finalBillObj.warrantyMonths > 0 && typeof isWarrantyExpired === 'function'
+            ? isWarrantyExpired(finalBillObj)
+              ? t('Warranty Completed', 'वारंटी समाप्त')
+              : t('Warranty Active', 'वारंटी चालू')
+            : t('No Warranty', 'बिना वारंटी');
+        sendReceiptToCustomerWhatsApp(finalBillObj as any, stLabel);
       }
-
-      if (res.bill) {
-        lastCreatedBill = {
-          ...res.bill,
-          billNo: `${(billPrefix || 'BILL').trim()}-${res.bill.billNo.replace(/^[A-Z]+-/, '')}`,
-        };
-      }
-    }
-
-    if (lastCreatedBill) {
-      setSelectedBill(lastCreatedBill);
-    }
-
-    handleResetAll();
-
-    const statusLabel =
-      lastCreatedBill && lastCreatedBill.warrantyMonths > 0
-        ? isWarrantyExpired(lastCreatedBill)
-          ? t('Warranty Completed', 'वारंटी समाप्त')
-          : t('Warranty Active', 'वारंटी चालू')
-        : t('No Warranty', 'कोई वारंटी नहीं');
-
-    if (autoWhatsappPrompt && lastCreatedBill && lastCreatedBill.customerPhone) {
-      Alert.alert(
-        t('Bill Confirmed', 'बिल कन्फर्म'),
-        `${cleanName} • ${formatINR(liveTotalPaise)}`,
-        [
-          {
-            text: t('Send WhatsApp Receipt', 'व्हाट्सएप रसीद भेजें'),
-            onPress: () => sendReceiptToCustomerWhatsApp(lastCreatedBill!, statusLabel),
-          },
-          { text: t('Done', 'ठीक है'), style: 'cancel' },
-        ]
+    } catch (err: any) {
+      setShowReviewModal(false);
+      showNotice(
+        t('Error', 'त्रुटि'),
+        err?.message || t('Something went wrong while billing.', 'बिल बनाते समय समस्या आई।')
       );
-    } else {
-      Alert.alert(
-        t('Bill Confirmed', 'बिल कन्फर्म'),
-        `${cleanName} • ${formatINR(liveTotalPaise)}`
-      );
+    } finally {
+      setIsSubmittingBill(false);
     }
   };
 
-  const currentReceipt = selectedBill || bills?.[0] || null;
-  const receiptExpired = currentReceipt ? isWarrantyExpired(currentReceipt) : false;
-  const receiptStatusLabel = receiptExpired
-    ? t('Warranty Completed', 'वारंटी समाप्त')
-    : t('Warranty Active', 'वारंटी चालू');
-
-  const savedCustomers: any[] = Array.isArray(customers) ? customers.slice(0, 5) : [];
-  const recentBills: BillingRecord[] = Array.isArray(bills) ? bills.slice(0, 4) : [];
+  const savedCustomers: any[] = Array.isArray(customers) ? customers.slice(0, 6) : [];
+  const confirmedStatusLabel =
+    confirmedBill && confirmedBill.warrantyMonths > 0 && typeof isWarrantyExpired === 'function'
+      ? isWarrantyExpired(confirmedBill)
+        ? t('Warranty Completed', 'वारंटी समाप्त')
+        : t('Warranty Active', 'वारंटी चालू')
+      : t('No Warranty', 'बिना वारंटी');
 
   return (
-    <ScrollView
-      ref={rootScrollRef}
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ gap: 20, paddingBottom: 12 }}
-    >
-      <View style={styles.sectionRow}>
-        <View style={[styles.catalogBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <View style={styles.cardHeaderFlex}>
-            <Text style={[styles.cardTitle, { color: palette.text }]}>
-              {t('1. Select Products', '1. सामान चुनें')} ({filteredCatalog.length})
-            </Text>
-
-            <TouchableOpacity
-              style={[
-                styles.quickAddToggleBtn,
-                {
-                  backgroundColor: showQuickAdd ? palette.blue : palette.blueTint,
-                  borderColor: palette.blue,
-                },
-              ]}
-              onPress={() => setShowQuickAdd((prev) => !prev)}
-            >
-              <PackagePlus size={14} color={showQuickAdd ? '#FFFFFF' : palette.blue} />
+    <View style={styles.rootStack}>
+      {/* Horizontal Two-Step Progress Indicator */}
+      <View
+        style={[
+          styles.stepperBar,
+          { backgroundColor: palette.card, borderColor: palette.border },
+        ]}
+      >
+        <TouchableOpacity
+          style={[
+            styles.stepItem,
+            currentStep === 1 && {
+              borderBottomColor: palette.blue,
+              borderBottomWidth: 2.5,
+            },
+          ]}
+          onPress={() => {
+            setConfirmedBill(null);
+            setShowReviewModal(false);
+            setCurrentStep(1);
+          }}
+        >
+          <View
+            style={[
+              styles.stepCircle,
+              {
+                backgroundColor:
+                  currentStep > 1
+                    ? palette.green
+                    : currentStep === 1
+                    ? palette.blue
+                    : palette.cardSub,
+                borderColor:
+                  currentStep > 1
+                    ? palette.green
+                    : currentStep === 1
+                    ? palette.blue
+                    : palette.border,
+              },
+            ]}
+          >
+            {currentStep > 1 ? (
+              <Check size={14} color="#FFFFFF" />
+            ) : (
               <Text
                 style={{
-                  color: showQuickAdd ? '#FFFFFF' : palette.blue,
-                  fontSize: 12,
-                  fontWeight: '800',
+                  color: currentStep === 1 ? '#FFFFFF' : palette.muted,
+                  fontSize: 13,
+                  fontWeight: '700',
                 }}
               >
-                {t('+ Quick Item', '+ क्विक आइटम')}
+                1
               </Text>
-            </TouchableOpacity>
-          </View>
-
-          {showQuickAdd && (
-            <View
-              style={[
-                styles.quickAddBox,
-                { backgroundColor: palette.cardSub, borderColor: palette.blue },
-              ]}
-            >
-              <View style={styles.cardHeaderFlex}>
-                <Text style={[styles.itemBold, { color: palette.text }]}>
-                  {t('Add Unlisted Item', 'बिना स्टॉक वाला सामान जोड़ें')}
-                </Text>
-                <TouchableOpacity onPress={() => setShowQuickAdd(false)}>
-                  <X size={16} color={palette.muted} />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.wrapRow}>
-                <TextInput
-                  style={[
-                    styles.inputClean,
-                    { flex: 1.5, minWidth: 160, backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-                  ]}
-                  placeholder={t('Item Name', 'सामान का नाम')}
-                  placeholderTextColor={palette.muted}
-                  value={quickName}
-                  onChangeText={setQuickName}
-                />
-                <TextInput
-                  style={[
-                    styles.inputClean,
-                    { width: 100, backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-                  ]}
-                  placeholder={t('Rate ₹', 'रेट ₹')}
-                  placeholderTextColor={palette.muted}
-                  keyboardType="numeric"
-                  value={quickRate}
-                  onChangeText={setQuickRate}
-                />
-                <TextInput
-                  style={[
-                    styles.inputClean,
-                    { width: 75, backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-                  ]}
-                  placeholder={t('Qty', 'मात्रा')}
-                  placeholderTextColor={palette.muted}
-                  keyboardType="numeric"
-                  value={quickQty}
-                  onChangeText={setQuickQty}
-                />
-                <TextInput
-                  style={[
-                    styles.inputClean,
-                    { width: 95, backgroundColor: palette.card, borderColor: palette.border, color: palette.text },
-                  ]}
-                  placeholder={t('War (Mo)', 'वारंटी')}
-                  placeholderTextColor={palette.muted}
-                  keyboardType="numeric"
-                  value={quickWarranty}
-                  onChangeText={setQuickWarranty}
-                />
-              </View>
-
-              <View style={styles.cardHeaderFlex}>
-                <View style={styles.wrapRow}>
-                  {(
-                    [
-                      { id: 'wiring', en: 'Wiring', hi: 'वायरिंग' },
-                      { id: 'lighting', en: 'Lighting', hi: 'लाइटिंग' },
-                      { id: 'appliances', en: 'Appliances', hi: 'उपकरण' },
-                      { id: 'other', en: 'Other', hi: 'अन्य' },
-                    ] as const
-                  ).map((c) => {
-                    const active = quickCategory === c.id;
-                    return (
-                      <TouchableOpacity
-                        key={c.id}
-                        style={[
-                          styles.miniCatChip,
-                          {
-                            backgroundColor: active ? palette.blue : palette.card,
-                            borderColor: active ? palette.blue : palette.border,
-                          },
-                        ]}
-                        onPress={() => setQuickCategory(c.id)}
-                      >
-                        <Text
-                          style={{
-                            color: active ? '#FFFFFF' : palette.text,
-                            fontSize: 11,
-                            fontWeight: '700',
-                          }}
-                        >
-                          {t(c.en, c.hi)}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                <View style={styles.wrapRow}>
-                  <TouchableOpacity
-                    style={[
-                      styles.miniCatChip,
-                      {
-                        backgroundColor: saveQuickToStock ? palette.greenTint : palette.card,
-                        borderColor: saveQuickToStock ? palette.green : palette.border,
-                      },
-                    ]}
-                    onPress={() => setSaveQuickToStock((prev) => !prev)}
-                  >
-                    <Text
-                      style={{
-                        color: saveQuickToStock ? palette.green : palette.muted,
-                        fontSize: 11,
-                        fontWeight: '800',
-                      }}
-                    >
-                      {saveQuickToStock ? t('Stock: ON', 'स्टॉक: चालू') : t('Bill Only', 'सिर्फ बिल')}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.quickAddSubmitBtn, { backgroundColor: palette.blue }]}
-                    onPress={handleQuickAddItem}
-                  >
-                    <Plus size={14} color="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>{t('Add', 'जोड़ें')}</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </View>
-          )}
-
-          <View style={[styles.searchBox, { backgroundColor: palette.cardSub, borderColor: palette.border }]}>
-            <Search size={15} color={palette.muted} />
-            <TextInput
-              style={[styles.searchInput, { color: palette.text }]}
-              placeholder={t('Search item by name, brand or grade...', 'नाम, ब्रांड या क्वालिटी से सामान खोजें...')}
-              placeholderTextColor={palette.muted}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <X size={15} color={palette.muted} />
-              </TouchableOpacity>
             )}
           </View>
 
-          <View style={styles.wrapRow}>
-            {(
-              [
-                { id: 'all', en: 'All Items', hi: 'सभी सामान' },
-                { id: 'wiring', en: 'Wiring', hi: 'वायरिंग' },
-                { id: 'lighting', en: 'Lighting', hi: 'लाइटिंग' },
-                { id: 'appliances', en: 'Appliances', hi: 'उपकरण' },
-                { id: 'other', en: 'Other', hi: 'अन्य' },
-              ] as const
-            ).map((c) => {
-              const active = billingCat === c.id;
-              return (
-                <TouchableOpacity
-                  key={c.id}
-                  style={[
-                    styles.chipBtn,
-                    {
-                      backgroundColor: active ? palette.blue : palette.cardSub,
-                      borderColor: active ? palette.blue : palette.border,
-                    },
-                  ]}
-                  onPress={() => setBillingCat(c.id)}
-                >
-                  <Text
-                    style={{
-                      color: active ? '#FFFFFF' : palette.text,
-                      fontSize: 12,
-                      fontWeight: '700',
-                    }}
-                  >
-                    {t(c.en, c.hi)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+          <View style={{ gap: 1 }}>
+            <Text
+              style={[
+                styles.stepLabelText,
+                {
+                  color:
+                    currentStep === 1
+                      ? palette.blue
+                      : currentStep > 1
+                      ? palette.green
+                      : palette.text,
+                },
+              ]}
+            >
+              {t('Step 1: Select Products & Cart', 'स्टेप 1: सामान चुनें व कार्ट')}
+            </Text>
+            <Text style={[styles.captionText, { color: palette.muted }]}>
+              {cartLines.length} {t('selected', 'चुने हुए')} • {totalQtyCount} {t('qty', 'मात्रा')}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        <View style={[styles.stepConnector, { backgroundColor: palette.border }]} />
+
+        <TouchableOpacity
+          style={[
+            styles.stepItem,
+            currentStep === 2 && {
+              borderBottomColor: palette.blue,
+              borderBottomWidth: 2.5,
+            },
+          ]}
+          onPress={handleProceedToStep2}
+        >
+          <View
+            style={[
+              styles.stepCircle,
+              {
+                backgroundColor: currentStep === 2 ? palette.blue : palette.cardSub,
+                borderColor: currentStep === 2 ? palette.blue : palette.border,
+              },
+            ]}
+          >
+            <Text
+              style={{
+                color: currentStep === 2 ? '#FFFFFF' : palette.muted,
+                fontSize: 13,
+                fontWeight: '700',
+              }}
+            >
+              2
+            </Text>
           </View>
 
-          <View style={styles.productGrid}>
-            {filteredCatalog.map((it: any) => {
-              const inCart = cartLines.find((ln) => ln.product.id === it.id);
-              const isSelected = it.id === selectedProdId;
-              const isOutOfStock = it.currentStock <= 0;
-              const thumbKey = String(it?.id || it?.name || '');
-              const stColor = isOutOfStock
-                ? palette.red
-                : it.currentStock <= 5
-                ? palette.orange
-                : palette.green;
-
-              return (
-                <TouchableOpacity
-                  key={it.id}
-                  style={[
-                    styles.gridProdCard,
-                    {
-                      backgroundColor: isSelected ? palette.blueTint : palette.cardSub,
-                      borderColor: isSelected ? palette.blue : palette.border,
-                    },
-                  ]}
-                  onPress={() => handleSelectProduct(it)}
-                >
-                  <View style={styles.gridTopRow}>
-                    <Image
-                      source={{ uri: getProductPhotoSrc(it) }}
-                      style={[styles.gridThumb, { borderColor: palette.border, borderWidth: 1 }]}
-                      resizeMode="cover"
-                      onError={() => markThumbBroken(thumbKey)}
-                    />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={styles.cardHeaderFlex}>
-                        <Text style={[styles.metaSmall, { color: palette.muted, fontWeight: '700' }]}>
-                          {it.brand}
-                        </Text>
-                        {isSelected && <CheckCircle2 size={14} color={palette.blue} />}
-                      </View>
-                      <Text numberOfLines={2} style={[styles.itemBold, { color: palette.text }]}>
-                        {it.name}
-                      </Text>
-                      <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                        {it.warrantyMonths > 0 ? `${it.warrantyMonths}M Warranty` : 'No Warranty'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.gridBottomRow}>
-                    <View style={{ gap: 1 }}>
-                      <Text style={{ color: palette.blue, fontSize: 15, fontWeight: '800' }}>
-                        ₹{(it.sellPricePaise || 0) / 100}
-                      </Text>
-                      <Text style={{ color: stColor, fontSize: 11, fontWeight: '800' }}>
-                        {t('Stock:', 'स्टॉक:')} {it.currentStock} {it.unit}
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      disabled={isOutOfStock}
-                      style={[
-                        styles.gridAddBtn,
-                        { backgroundColor: isOutOfStock ? palette.muted : palette.blue },
-                      ]}
-                      onPress={() => addProductToCart(it, 1)}
-                    >
-                      <Plus size={13} color="#FFFFFF" />
-                      <Text style={styles.gridAddBtnText}>
-                        {inCart ? `${t('Add', 'जोड़ें')} (${inCart.qty})` : t('Add', 'जोड़ें')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
+          <View style={{ gap: 1 }}>
+            <Text
+              style={[
+                styles.stepLabelText,
+                { color: currentStep === 2 ? palette.blue : palette.muted },
+              ]}
+            >
+              {t('Step 2: Rate, Warranty & Billing', 'स्टेप 2: रेट, वारंटी व बिलिंग')}
+            </Text>
+            <Text style={[styles.captionText, { color: palette.muted }]}>
+              {formatINR(grandTotalPaise)} {t('Total', 'कुल')}
+            </Text>
           </View>
-        </View>
+        </TouchableOpacity>
+      </View>
 
-        <View style={[styles.cartBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <View style={styles.cardHeaderFlex}>
-            <View style={styles.inlineStatsRow}>
-              <ShoppingBag size={17} color={palette.blue} />
-              <Text style={[styles.cardTitle, { color: palette.text }]}>
-                {t('2. Selected Cart', '2. चुना गया कार्ट')} ({activeBillLines.length})
+      {/* ================= SCREEN ONE: SELECT PRODUCTS & CART (65% / 35%) ================= */}
+      {currentStep === 1 && (
+        <View style={styles.stepOneColumns}>
+          {/* Left (~65%): Product Catalog */}
+          <View
+            style={[
+              styles.catalogColumn,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                {t('Products Catalog', 'सामान सूची')} ({filteredCatalog.length})
               </Text>
-            </View>
-
-            <View style={styles.wrapRow}>
-              {cartLines.length > 0 && (
-                <TouchableOpacity
-                  style={[styles.clearBtn, { borderColor: palette.border }]}
-                  onPress={handleResetAll}
-                >
-                  <RotateCcw size={12} color={palette.muted} />
-                  <Text style={[styles.metaSmall, { color: palette.muted, fontWeight: '700' }]}>
-                    {t('Clear', 'खाली करें')}
-                  </Text>
-                </TouchableOpacity>
-              )}
 
               <TouchableOpacity
                 style={[
-                  styles.jumpBillingBtn,
-                  { backgroundColor: palette.blueTint, borderColor: palette.blue },
+                  styles.quickItemBtn,
+                  {
+                    backgroundColor: showQuickAdd ? palette.blue : palette.blueTint,
+                    borderColor: palette.blue,
+                  },
                 ]}
-                onPress={scrollToFinalBilling}
+                onPress={() => setShowQuickAdd((prev) => !prev)}
               >
-                <Text style={{ color: palette.blue, fontSize: 11, fontWeight: '800' }}>
+                <PackagePlus
+                  size={15}
+                  color={showQuickAdd ? '#FFFFFF' : palette.blue}
+                />
+                <Text
+                  style={{
+                    color: showQuickAdd ? '#FFFFFF' : palette.blue,
+                    fontSize: 13,
+                    fontWeight: '600',
+                  }}
+                >
+                  {t('Quick Item (Unlisted)', 'क्विक आइटम')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {showQuickAdd && (
+              <View
+                style={[
+                  styles.quickDrawer,
+                  { backgroundColor: palette.cardSub, borderColor: palette.border },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <Text style={[styles.bodyBold, { color: palette.text }]}>
+                    {t('Add Unlisted Counter Item', 'बिना स्टॉक का सामान जोड़ें')}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setShowQuickAdd(false)}
+                    accessibilityLabel={t('Close quick item', 'बंद करें')}
+                  >
+                    <X size={16} color={palette.muted} />
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.wrapGap12}>
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      {
+                        flex: 1.6,
+                        minWidth: 180,
+                        backgroundColor: palette.card,
+                        borderColor: palette.border,
+                        color: palette.text,
+                      },
+                    ]}
+                    placeholder={t('Product name', 'सामान का नाम')}
+                    placeholderTextColor={palette.muted}
+                    value={quickName}
+                    onChangeText={setQuickName}
+                  />
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      {
+                        width: 110,
+                        backgroundColor: palette.card,
+                        borderColor: palette.border,
+                        color: palette.text,
+                      },
+                    ]}
+                    placeholder={t('Rate ₹', 'रेट ₹')}
+                    placeholderTextColor={palette.muted}
+                    keyboardType="numeric"
+                    value={quickRate}
+                    onChangeText={setQuickRate}
+                  />
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      {
+                        width: 84,
+                        backgroundColor: palette.card,
+                        borderColor: palette.border,
+                        color: palette.text,
+                      },
+                    ]}
+                    placeholder={t('Qty', 'मात्रा')}
+                    placeholderTextColor={palette.muted}
+                    keyboardType="numeric"
+                    value={quickQty}
+                    onChangeText={setQuickQty}
+                  />
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      {
+                        width: 112,
+                        backgroundColor: palette.card,
+                        borderColor: palette.border,
+                        color: palette.text,
+                      },
+                    ]}
+                    placeholder={t('Warranty (Mo)', 'वारंटी (माह)')}
+                    placeholderTextColor={palette.muted}
+                    keyboardType="numeric"
+                    value={quickWarranty}
+                    onChangeText={setQuickWarranty}
+                  />
+                </View>
+
+                <View style={styles.rowBetween}>
+                  <View style={styles.wrapGap8}>
+                    {(
+                      [
+                        { id: 'wiring', en: 'Wiring', hi: 'वायरिंग' },
+                        { id: 'lighting', en: 'Lighting', hi: 'लाइटिंग' },
+                        { id: 'appliances', en: 'Appliances', hi: 'उपकरण' },
+                        { id: 'other', en: 'Other', hi: 'अन्य' },
+                      ] as const
+                    ).map((c) => {
+                      const active = quickCategory === c.id;
+                      return (
+                        <TouchableOpacity
+                          key={c.id}
+                          style={[
+                            styles.filterPill,
+                            {
+                              backgroundColor: active ? palette.blue : palette.card,
+                              borderColor: active ? palette.blue : palette.border,
+                            },
+                          ]}
+                          onPress={() => setQuickCategory(c.id)}
+                        >
+                          <Text
+                            style={{
+                              color: active ? '#FFFFFF' : palette.text,
+                              fontSize: 12,
+                              fontWeight: '600',
+                            }}
+                          >
+                            {t(c.en, c.hi)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.wrapGap8}>
+                    <TouchableOpacity
+                      style={[
+                        styles.filterPill,
+                        {
+                          backgroundColor: saveQuickToStock
+                            ? palette.greenTint
+                            : palette.card,
+                          borderColor: saveQuickToStock
+                            ? palette.green
+                            : palette.border,
+                        },
+                      ]}
+                      onPress={() => setSaveQuickToStock((prev) => !prev)}
+                    >
+                      <Text
+                        style={{
+                          color: saveQuickToStock ? palette.green : palette.muted,
+                          fontSize: 12,
+                          fontWeight: '600',
+                        }}
+                      >
+                        {saveQuickToStock
+                          ? t('Save Stock', 'स्टॉक में सेव')
+                          : t('Bill Only', 'सिर्फ बिल')}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionBtnCompact,
+                        { backgroundColor: palette.blue },
+                      ]}
+                      onPress={handleQuickAddItem}
+                    >
+                      <Plus size={15} color="#FFFFFF" />
+                      <Text style={styles.whiteBtnLabel}>
+                        {t('Add Item', 'जोड़ें')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {/* Search Input */}
+            <View
+              style={[
+                styles.searchWrap,
+                { backgroundColor: palette.cardSub, borderColor: palette.border },
+              ]}
+            >
+              <Search size={16} color={palette.muted} />
+              <TextInput
+                style={[styles.searchField, { color: palette.text }]}
+                placeholder={t(
+                  'Search products by name, brand or type...',
+                  'नाम, ब्रांड या टाइप से सामान खोजें...'
+                )}
+                placeholderTextColor={palette.muted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => setSearchQuery('')}
+                  accessibilityLabel={t('Clear search', 'खोज साफ करें')}
+                >
+                  <X size={15} color={palette.muted} />
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {/* Compact Category Filter Pills */}
+            <View style={styles.wrapGap8}>
+              {(
+                [
+                  { id: 'all', en: 'All', hi: 'सभी' },
+                  { id: 'wiring', en: 'Wiring', hi: 'वायरिंग' },
+                  { id: 'lighting', en: 'Lighting', hi: 'लाइटिंग' },
+                  { id: 'appliances', en: 'Appliances', hi: 'उपकरण' },
+                  { id: 'other', en: 'Other', hi: 'अन्य' },
+                ] as const
+              ).map((c) => {
+                const active = billingCat === c.id;
+                return (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={[
+                      styles.filterPill,
+                      {
+                        backgroundColor: active ? palette.blue : palette.cardSub,
+                        borderColor: active ? palette.blue : palette.border,
+                      },
+                    ]}
+                    onPress={() => setBillingCat(c.id)}
+                  >
+                    <Text
+                      style={{
+                        color: active ? '#FFFFFF' : palette.text,
+                        fontSize: 12.5,
+                        fontWeight: '600',
+                      }}
+                    >
+                      {t(c.en, c.hi)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {/* Compact Product Cards Grid */}
+            <View style={styles.catalogGrid}>
+              {filteredCatalog.map((it: any) => {
+                const inCart = cartLines.find((ln) => ln.product.id === it.id);
+                const isSelected = it.id === selectedProdId;
+                const stockQty = Number(it.currentStock || 0);
+                const isOutOfStock = stockQty <= 0;
+                const isLowStock = !isOutOfStock && stockQty <= 5;
+                const thumbKey = String(it?.id || it?.name || '');
+
+                const stockColor = isOutOfStock
+                  ? palette.red
+                  : isLowStock
+                  ? palette.orange
+                  : palette.green;
+                const stockText = isOutOfStock
+                  ? t('Out of Stock', 'स्टॉक खत्म')
+                  : isLowStock
+                  ? `${t('Low Stock', 'कम स्टॉक')} (${stockQty} ${it.unit})`
+                  : `${t('In Stock', 'उपलब्ध')} (${stockQty} ${it.unit})`;
+
+                return (
+                  <TouchableOpacity
+                    key={it.id}
+                    style={[
+                      styles.productCard,
+                      {
+                        backgroundColor: isSelected ? palette.blueTint : palette.cardSub,
+                        borderColor: isSelected ? palette.blue : palette.border,
+                      },
+                    ]}
+                    onPress={() => setSelectedProdId(it.id)}
+                  >
+                    <View style={styles.productCardTop}>
+                      <Image
+                        source={{ uri: getProductPhotoSrc(it) }}
+                        style={[styles.productThumb, { borderColor: palette.border }]}
+                        resizeMode="cover"
+                        onError={() => markThumbBroken(thumbKey)}
+                      />
+
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <View style={styles.rowBetween}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.captionText, { color: palette.muted }]}
+                          >
+                            {it.brand || it.category}
+                          </Text>
+                          {isSelected && (
+                            <CheckCircle2 size={14} color={palette.blue} />
+                          )}
+                        </View>
+
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.bodyBold, { color: palette.text }]}
+                        >
+                          {it.name}
+                        </Text>
+
+                        <Text style={[styles.captionText, { color: palette.muted }]}>
+                          {(it.warrantyMonths || 0) > 0
+                            ? `${it.warrantyMonths}M ${t('Warranty', 'वारंटी')}`
+                            : t('No Warranty', 'बिना वारंटी')}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.productCardBottom}>
+                      <View style={{ gap: 2 }}>
+                        <Text
+                          style={{
+                            color: palette.blue,
+                            fontSize: 16,
+                            fontWeight: '700',
+                          }}
+                        >
+                          ₹{((it.sellPricePaise || 0) / 100).toLocaleString('en-IN')}
+                        </Text>
+                        <Text
+                          style={{
+                            color: stockColor,
+                            fontSize: 11.5,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {stockText}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        disabled={isOutOfStock}
+                        style={[
+                          styles.addCartBtn,
+                          {
+                            backgroundColor: isOutOfStock
+                              ? palette.border
+                              : palette.blue,
+                          },
+                        ]}
+                        onPress={() => addProductToCart(it, 1)}
+                      >
+                        <Plus
+                          size={14}
+                          color={isOutOfStock ? palette.muted : '#FFFFFF'}
+                        />
+                        <Text
+                          style={{
+                            color: isOutOfStock ? palette.muted : '#FFFFFF',
+                            fontSize: 12,
+                            fontWeight: '600',
+                          }}
+                        >
+                          {inCart
+                            ? `${t('Add', 'जोड़ें')} (${inCart.qty})`
+                            : t('Add to Cart', 'कार्ट में डालें')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Right (~35%): Cart Queue */}
+          <View
+            style={[
+              styles.cartColumn,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.inlineGap8}>
+                <ShoppingBasket size={18} color={palette.blue} />
+                <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                  {t('Cart Queue', 'कार्ट क्यू')} ({cartLines.length})
+                </Text>
+              </View>
+
+              {cartLines.length > 0 && (
+                <TouchableOpacity
+                  style={[styles.clearCartBtn, { borderColor: palette.border }]}
+                  onPress={handleClearCart}
+                  accessibilityLabel={t('Clear cart', 'कार्ट खाली करें')}
+                >
+                  <RotateCcw size={13} color={palette.muted} />
+                  <Text style={[styles.captionText, { color: palette.muted, fontWeight: '600' }]}>
+                    {t('Clear Cart', 'खाली करें')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            {cartLines.length === 0 ? (
+              <View
+                style={[
+                  styles.emptyCartState,
+                  { backgroundColor: palette.cardSub, borderColor: palette.border },
+                ]}
+              >
+                <ShoppingBasket size={32} color={palette.muted} />
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {t('Your cart is empty', 'कार्ट खाली है')}
+                </Text>
+                <Text style={[styles.captionText, { color: palette.muted, textAlign: 'center' }]}>
+                  {t(
+                    'Select items from the catalog to start a customer bill.',
+                    'ग्राहक का बिल बनाने के लिए Catalog से सामान जोड़ें।'
+                  )}
+                </Text>
+              </View>
+            ) : (
+              <ScrollView
+                style={styles.cartItemsScroll}
+                contentContainerStyle={{ gap: 10 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {cartLines.map((ln) => {
+                  const lineRate = getLineRateNum(ln);
+                  return (
+                    <View
+                      key={ln.key}
+                      style={[
+                        styles.cartLineItem,
+                        { backgroundColor: palette.cardSub, borderColor: palette.border },
+                      ]}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.bodyBold, { color: palette.text }]}
+                        >
+                          {ln.product?.name}
+                        </Text>
+                        <Text style={[styles.captionText, { color: palette.muted }]}>
+                          ₹{lineRate.toLocaleString('en-IN')} × {ln.qty}
+                        </Text>
+                      </View>
+
+                      <View style={styles.qtyRowCompact}>
+                        <TouchableOpacity
+                          style={[
+                            styles.qtyStepBtn,
+                            { backgroundColor: palette.card, borderColor: palette.border },
+                          ]}
+                          onPress={() => handleUpdateQty(ln.key, -1)}
+                          accessibilityLabel={t('Decrease quantity', 'मात्रा घटाएं')}
+                        >
+                          <Minus size={12} color={palette.text} />
+                        </TouchableOpacity>
+                        <Text style={[styles.qtyValueText, { color: palette.text }]}>
+                          {ln.qty}
+                        </Text>
+                        <TouchableOpacity
+                          style={[
+                            styles.qtyStepBtn,
+                            { backgroundColor: palette.card, borderColor: palette.border },
+                          ]}
+                          onPress={() => handleUpdateQty(ln.key, 1)}
+                          accessibilityLabel={t('Increase quantity', 'मात्रा बढ़ाएं')}
+                        >
+                          <Plus size={12} color={palette.text} />
+                        </TouchableOpacity>
+                      </View>
+
+                      <Text
+                        style={{
+                          color: palette.blue,
+                          fontSize: 14,
+                          fontWeight: '700',
+                          minWidth: 54,
+                          textAlign: 'right',
+                        }}
+                      >
+                        ₹{(ln.qty * lineRate).toLocaleString('en-IN')}
+                      </Text>
+
+                      <TouchableOpacity
+                        onPress={() => handleRemoveLine(ln.key)}
+                        accessibilityLabel={t('Remove item', 'सामान हटाएं')}
+                      >
+                        <Trash2 size={15} color={palette.red} />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            <View style={[styles.cartSummaryFooter, { borderTopColor: palette.border }]}>
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Total Quantity', 'कुल मात्रा')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {totalQtyCount}
+                </Text>
+              </View>
+
+              <View style={styles.summaryRow}>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {t('Subtotal', 'सबटोटल')}
+                </Text>
+                <Text
+                  style={{
+                    color: palette.blue,
+                    fontSize: 22,
+                    fontWeight: '700',
+                  }}
+                >
+                  {formatINR(grandTotalPaise)}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                disabled={cartLines.length === 0}
+                style={[
+                  styles.primaryBtnFull,
+                  {
+                    backgroundColor:
+                      cartLines.length > 0 ? palette.blue : palette.border,
+                  },
+                ]}
+                onPress={handleProceedToStep2}
+              >
+                <Text
+                  style={{
+                    color: cartLines.length > 0 ? '#FFFFFF' : palette.muted,
+                    fontSize: 14,
+                    fontWeight: '600',
+                  }}
+                >
                   {t('Proceed to Billing', 'बिलिंग पर जाएं')}
                 </Text>
-                <ArrowDownRight size={13} color={palette.blue} />
+                <ArrowRight
+                  size={16}
+                  color={cartLines.length > 0 ? '#FFFFFF' : palette.muted}
+                />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* ================= SCREEN TWO: CUSTOMER + PAYMENT + SUMMARY ATTACHED (60% / 40%) ================= */}
+      {currentStep === 2 && (
+        <View style={styles.stepTwoColumns}>
+          {/* Left (~60%): Customer Details, Payment & Attached Bill Summary */}
+          <View
+            style={[
+              styles.customerColumn,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.inlineGap10}>
+                <TouchableOpacity
+                  style={[
+                    styles.backActionBtn,
+                    { backgroundColor: palette.cardSub, borderColor: palette.border },
+                  ]}
+                  onPress={() => setCurrentStep(1)}
+                >
+                  <ArrowLeft size={15} color={palette.text} />
+                  <Text style={{ color: palette.text, fontSize: 13, fontWeight: '600' }}>
+                    {t('Back', 'वापस')}
+                  </Text>
+                </TouchableOpacity>
+
+                <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                  {t('Customer & Payment Details', 'ग्राहक व भुगतान विवरण')}
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={[
+                  styles.walkInBtn,
+                  { backgroundColor: palette.blueTint, borderColor: palette.blue },
+                ]}
+                onPress={() => {
+                  setFormErrorMsg('');
+                  setCustName('Walk-in Customer');
+                  setCustPhone('9999999999');
+                  setCustAddress('Local Counter');
+                }}
+              >
+                <UserCheck size={14} color={palette.blue} />
+                <Text style={{ color: palette.blue, fontSize: 12.5, fontWeight: '600' }}>
+                  {t('Walk-in Customer', 'सामान्य ग्राहक')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {savedCustomers.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {savedCustomers.map((c: any) => (
+                  <TouchableOpacity
+                    key={c.id}
+                    style={[
+                      styles.filterPill,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border },
+                    ]}
+                    onPress={() => {
+                      setFormErrorMsg('');
+                      setCustName(c.name || '');
+                      setCustPhone(c.phone || '');
+                      setCustAddress(c.address || '');
+                    }}
+                  >
+                    <Text style={{ color: palette.text, fontSize: 12, fontWeight: '600' }}>
+                      {c.name}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+
+            <View style={styles.formStack}>
+              <View style={styles.twoColFields}>
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                    {t('Customer Name *', 'ग्राहक का नाम *')}
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
+                    ]}
+                    placeholder={t('Full name', 'पूरा नाम')}
+                    placeholderTextColor={palette.muted}
+                    value={custName}
+                    onChangeText={(txt) => {
+                      setFormErrorMsg('');
+                      setCustName(txt);
+                    }}
+                  />
+                </View>
+
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                    {t('Phone / WhatsApp *', 'फ़ोन / व्हाट्सएप *')}
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
+                    ]}
+                    placeholder="10-digit number"
+                    placeholderTextColor={palette.muted}
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                    value={custPhone}
+                    onChangeText={(txt) => {
+                      setFormErrorMsg('');
+                      setCustPhone(txt);
+                    }}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.twoColFields}>
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                    {t('Bill Date', 'बिल तारीख')}
+                  </Text>
+                  <View style={styles.rowGap8}>
+                    <TextInput
+                      style={[
+                        styles.inputBase,
+                        { flex: 1, backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
+                      ]}
+                      value={billDate}
+                      onChangeText={setBillDate}
+                      placeholder="YYYY-MM-DD"
+                      placeholderTextColor={palette.muted}
+                    />
+                    <TouchableOpacity
+                      style={[
+                        styles.calendarBtn,
+                        {
+                          backgroundColor: showCalendarPicker ? palette.blue : palette.cardSub,
+                          borderColor: showCalendarPicker ? palette.blue : palette.border,
+                        },
+                      ]}
+                      onPress={() => setShowCalendarPicker((prev) => !prev)}
+                      accessibilityLabel={t('Select bill date', 'बिल तारीख चुनें')}
+                    >
+                      <CalendarDays
+                        size={17}
+                        color={showCalendarPicker ? '#FFFFFF' : palette.blue}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted, fontWeight: '600' }]}>
+                    {t('Address (Optional)', 'पता (वैकल्पिक)')}
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
+                    ]}
+                    placeholder={t('Village / Area / Mohalla', 'गाँव / क्षेत्र / मोहल्ला')}
+                    placeholderTextColor={palette.muted}
+                    value={custAddress}
+                    onChangeText={setCustAddress}
+                  />
+                </View>
+              </View>
+
+              {showCalendarPicker && (
+                <View
+                  style={[
+                    styles.calendarBox,
+                    { backgroundColor: palette.cardSub, borderColor: palette.border },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <Text style={[styles.bodyBold, { color: palette.text }]}>
+                      {calendarDays.monthTitle}
+                    </Text>
+                    <View style={styles.wrapGap8}>
+                      <TouchableOpacity
+                        style={[
+                          styles.filterPill,
+                          { backgroundColor: palette.card, borderColor: palette.border },
+                        ]}
+                        onPress={() => {
+                          setBillDate(getYesterdayIso());
+                          setShowCalendarPicker(false);
+                        }}
+                      >
+                        <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: '600' }}>
+                          {t('Yesterday', 'कल')}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[
+                          styles.filterPill,
+                          { backgroundColor: palette.blueTint, borderColor: palette.blue },
+                        ]}
+                        onPress={() => {
+                          setBillDate(getTodayIso());
+                          setShowCalendarPicker(false);
+                        }}
+                      >
+                        <Text style={{ color: palette.blue, fontSize: 11.5, fontWeight: '600' }}>
+                          {t('Today', 'आज')}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => setShowCalendarPicker(false)}>
+                        <X size={15} color={palette.muted} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+
+                  {Platform.OS === 'web' && (
+                    <View>
+                      {/* @ts-ignore */}
+                      <input
+                        type="date"
+                        value={billDate}
+                        onChange={(e: any) => {
+                          if (e?.target?.value) {
+                            setBillDate(e.target.value);
+                            setShowCalendarPicker(false);
+                          }
+                        }}
+                        style={{
+                          padding: '8px 12px',
+                          borderRadius: 10,
+                          border: '1px solid #CBD5E1',
+                          fontSize: 13,
+                          fontWeight: 600,
+                          width: '100%',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </View>
+                  )}
+
+                  <View style={styles.weekRow}>
+                    {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((wk, idx) => (
+                      <Text key={idx} style={[styles.weekCell, { color: palette.muted }]}>
+                        {wk}
+                      </Text>
+                    ))}
+                  </View>
+
+                  <View style={styles.daysMatrix}>
+                    {calendarDays.cells.map((cell, idx) => {
+                      if (!cell.day) {
+                        return <View key={`blank-${idx}`} style={styles.dayBlank} />;
+                      }
+                      const activeDay = cell.iso === billDate;
+                      return (
+                        <TouchableOpacity
+                          key={cell.iso}
+                          style={[
+                            styles.dayBtn,
+                            {
+                              backgroundColor: activeDay ? palette.blue : palette.card,
+                              borderColor: activeDay ? palette.blue : palette.border,
+                            },
+                          ]}
+                          onPress={() => {
+                            setBillDate(cell.iso);
+                            setShowCalendarPicker(false);
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: activeDay ? '#FFFFFF' : palette.text,
+                              fontSize: 12,
+                              fontWeight: activeDay ? '700' : '500',
+                            }}
+                          >
+                            {cell.day}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
+              {/* Payment Mode Segmented Buttons + Paid Amount */}
+              <View style={styles.twoColFields}>
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                    {t('Payment Mode', 'भुगतान माध्यम')}
+                  </Text>
+                  <View
+                    style={[
+                      styles.segmentedWrap,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border },
+                    ]}
+                  >
+                    {(
+                      [
+                        { id: 'UPI', label: 'UPI', Icon: Smartphone },
+                        { id: 'Cash', label: t('Cash', 'कैश'), Icon: Banknote },
+                      ] as const
+                    ).map((m) => {
+                      const active = paymentMode === m.id;
+                      const ModeIcon = m.Icon;
+                      return (
+                        <TouchableOpacity
+                          key={m.id}
+                          style={[
+                            styles.segmentBtn,
+                            {
+                              backgroundColor: active ? palette.blue : 'transparent',
+                            },
+                          ]}
+                          onPress={() => setPaymentMode(m.id)}
+                        >
+                          <ModeIcon
+                            size={15}
+                            color={active ? '#FFFFFF' : palette.muted}
+                          />
+                          <Text
+                            style={{
+                              color: active ? '#FFFFFF' : palette.text,
+                              fontSize: 13,
+                              fontWeight: '600',
+                            }}
+                          >
+                            {m.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
+                  <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                    {t('Paid Amount (₹)', 'जमा राशि (₹)')}
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.inputBase,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
+                    ]}
+                    keyboardType="numeric"
+                    placeholder={String(Math.round(grandTotalRupees))}
+                    placeholderTextColor={palette.muted}
+                    value={paidInput}
+                    onChangeText={setPaidInput}
+                  />
+                </View>
+              </View>
+
+              {/* Payment Status & Remaining Strip */}
+              <View
+                style={[
+                  styles.paymentMetaBar,
+                  {
+                    backgroundColor:
+                      remainingRupees > 0 ? palette.cardSub : palette.greenTint,
+                    borderColor:
+                      remainingRupees > 0 ? palette.border : palette.green,
+                  },
+                ]}
+              >
+                <View style={styles.inlineGap8}>
+                  {remainingRupees > 0 ? (
+                    <AlertTriangle size={15} color={palette.orange} />
+                  ) : (
+                    <CheckCircle2 size={15} color={palette.green} />
+                  )}
+                  <Text
+                    style={{
+                      color: remainingRupees > 0 ? palette.orange : palette.green,
+                      fontSize: 12.5,
+                      fontWeight: '700',
+                    }}
+                  >
+                    {paymentStatusText}
+                  </Text>
+                </View>
+
+                <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                  {t('Remaining:', 'बाकी:')} ₹{remainingRupees.toLocaleString('en-IN')}
+                </Text>
+              </View>
+
+              {/* Attached Bill Summary Block inside Customer & Payment Card */}
+              <View
+                style={[
+                  styles.attachedSummaryBlock,
+                  { backgroundColor: palette.cardSub, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {t('Bill Summary', 'बिल सारांश')}
+                </Text>
+
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Base Subtotal', 'मूल राशि')}
+                  </Text>
+                  <Text style={[styles.bodyBold, { color: palette.text }]}>
+                    ₹{baseSubtotalRupees.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Rate Difference', 'रेट अंतर')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.bodyBold,
+                      { color: rateDiffRupees < 0 ? palette.green : palette.text },
+                    ]}
+                  >
+                    {rateDiffRupees === 0
+                      ? '₹0'
+                      : `${rateDiffRupees > 0 ? '+' : ''}₹${rateDiffRupees.toLocaleString('en-IN')}`}
+                  </Text>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Paid Amount', 'जमा राशि')}
+                  </Text>
+                  <Text style={[styles.bodyBold, { color: palette.green }]}>
+                    ₹{paidRupees.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Balance Due', 'बकाया राशि')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.bodyBold,
+                      { color: remainingRupees > 0 ? palette.red : palette.green },
+                    ]}
+                  >
+                    ₹{remainingRupees.toLocaleString('en-IN')}
+                  </Text>
+                </View>
+
+                <View style={[styles.grandTotalRow, { borderTopColor: palette.border }]}>
+                  <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                    {t('Grand Total', 'कुल देय राशि')}
+                  </Text>
+                  <Text style={[styles.grandTotalValue, { color: palette.blue }]}>
+                    {formatINR(grandTotalPaise)}
+                  </Text>
+                </View>
+              </View>
+
+              {!!formErrorMsg && (
+                <View
+                  style={[
+                    styles.errorBanner,
+                    {
+                      backgroundColor: 'rgba(220, 38, 38, 0.08)',
+                      borderColor: palette.red,
+                    },
+                  ]}
+                >
+                  <AlertTriangle size={15} color={palette.red} />
+                  <Text style={{ color: palette.red, fontSize: 12.5, fontWeight: '600', flex: 1 }}>
+                    {formErrorMsg}
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                disabled={isSubmittingBill || cartLines.length === 0}
+                style={[
+                  styles.completeBillingBtn,
+                  {
+                    backgroundColor:
+                      isSubmittingBill || cartLines.length === 0
+                        ? palette.border
+                        : palette.blue,
+                  },
+                ]}
+                onPress={handleOpenBillReview}
+              >
+                <Check
+                  size={17}
+                  color={
+                    isSubmittingBill || cartLines.length === 0
+                      ? palette.muted
+                      : '#FFFFFF'
+                  }
+                />
+                <Text
+                  style={{
+                    color:
+                      isSubmittingBill || cartLines.length === 0
+                        ? palette.muted
+                        : '#FFFFFF',
+                    fontSize: 14,
+                    fontWeight: '700',
+                  }}
+                >
+                  {t('Review & Complete Billing', 'सामान जांचें व बिल बनाएं')}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
 
-          <ScrollView
-            style={styles.cartScrollArea}
-            contentContainerStyle={{ gap: 10 }}
-            showsVerticalScrollIndicator={false}
-            nestedScrollEnabled
-          >
-            {activeBillLines.map((ln) => {
-              const lineRateNum = getLineRateNum(ln);
-              const lineWarNum = getLineWarrantyNum(ln);
-              const baseItemRate = (ln.product?.sellPricePaise || 0) / 100;
-              const isRateEdited = lineRateNum !== baseItemRate;
-              const expLabel = getExpiryPreview(billDate, lineWarNum);
-              const isCartItem = cartLines.length > 0;
-
-              return (
-                <View
-                  key={ln.key}
-                  style={[
-                    styles.cartLineCard,
-                    { backgroundColor: palette.cardSub, borderColor: palette.border },
-                  ]}
-                >
-                  <View style={styles.cardHeaderFlex}>
-                    <Text numberOfLines={1} style={[styles.itemBold, { color: palette.text, flex: 1 }]}>
-                      {ln.product?.name}
-                    </Text>
-                    <Text style={{ color: palette.blue, fontSize: 14.5, fontWeight: '800' }}>
-                      ₹{(ln.qty * lineRateNum).toLocaleString('en-IN')}
-                    </Text>
-                    {isCartItem && (
-                      <TouchableOpacity onPress={() => handleRemoveLine(ln.key)}>
-                        <Trash2 size={14} color={palette.red} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-
-                  <View style={styles.lineControlsRow}>
-                    <View style={styles.qtyStepper}>
-                      <TouchableOpacity
-                        style={[styles.stepBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-                        onPress={() =>
-                          isCartItem
-                            ? handleUpdateQty(ln.key, -1)
-                            : addProductToCart(ln.product, 1)
-                        }
-                      >
-                        <Minus size={12} color={palette.text} />
-                      </TouchableOpacity>
-                      <Text style={[styles.stepQtyText, { color: palette.text }]}>
-                        {ln.qty}
-                      </Text>
-                      <TouchableOpacity
-                        style={[styles.stepBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-                        onPress={() =>
-                          isCartItem
-                            ? handleUpdateQty(ln.key, 1)
-                            : addProductToCart(ln.product, 1)
-                        }
-                      >
-                        <Plus size={12} color={palette.text} />
-                      </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.inlineFieldGroup}>
-                      <Text style={[styles.miniFieldLbl, { color: palette.muted }]}>
-                        {t('Rate ₹', 'रेट ₹')}
-                      </Text>
-                      <TextInput
-                        style={[
-                          styles.onPointInput,
-                          {
-                            backgroundColor: palette.card,
-                            borderColor: isRateEdited ? palette.blue : palette.border,
-                            color: palette.text,
-                          },
-                        ]}
-                        keyboardType="numeric"
-                        value={ln.rateInput}
-                        onChangeText={(txt) => {
-                          if (isCartItem) {
-                            handleChangeLineRate(ln.key, txt);
-                          } else {
-                            setPreviewRateInput(txt.replace(/[^0-9.]/g, ''));
-                          }
-                        }}
-                      />
-                    </View>
-
-                    <View style={styles.inlineFieldGroup}>
-                      <Text style={[styles.miniFieldLbl, { color: palette.muted }]}>
-                        {t('War (Mo)', 'वारंटी (महीने)')}
-                      </Text>
-                      <TextInput
-                        style={[
-                          styles.onPointInput,
-                          {
-                            width: 66,
-                            backgroundColor: palette.card,
-                            borderColor: palette.border,
-                            color: palette.text,
-                          },
-                        ]}
-                        keyboardType="numeric"
-                        value={ln.warrantyInput}
-                        onChangeText={(txt) => {
-                          if (isCartItem) {
-                            handleChangeLineWarranty(ln.key, txt);
-                          } else {
-                            setPreviewWarrantyInput(txt.replace(/[^0-9]/g, ''));
-                          }
-                        }}
-                      />
-                    </View>
-                  </View>
-
-                  <Text style={[styles.metaSmall, { color: palette.muted, fontSize: 11 }]}>
-                    {lineWarNum > 0
-                      ? `${t('Warranty:', 'वारंटी:')} ${lineWarNum} ${t('Months', 'महीने')} (${t('Exp:', 'समाप्त:')} ${expLabel})`
-                      : t('No Warranty', 'बिना वारंटी')}
-                  </Text>
-                </View>
-              );
-            })}
-          </ScrollView>
-
-          <TouchableOpacity
-            style={[styles.cartFooterProceedBtn, { backgroundColor: palette.blue }]}
-            onPress={scrollToFinalBilling}
-          >
-            <Text style={styles.primaryBtnText}>
-              {t('Continue to Billing', 'बिलिंग आगे बढ़ाएं')} • {formatINR(liveTotalPaise)}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <View
-        style={styles.sectionRow}
-        onLayout={(e) => setBillingAnchorY(e.nativeEvent.layout.y)}
-      >
-        <View style={[styles.billingBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <View style={styles.cardHeaderFlex}>
-            <Text style={[styles.checkoutSectionTitle, { color: palette.text }]}>
-              {t('3. Customer & Final Billing', '3. ग्राहक व फाइनल बिलिंग')}
-            </Text>
-
-            <TouchableOpacity
+          {/* Right (~40%): Selected Products Order List */}
+          <View style={styles.summaryColumn}>
+            <View
               style={[
-                styles.walkInChip,
-                { backgroundColor: palette.blueTint, borderColor: palette.blue },
+                styles.orderItemsCard,
+                { backgroundColor: palette.card, borderColor: palette.border },
               ]}
-              onPress={() => {
-                setCustName('Walk-in Customer');
-                setCustPhone('9999999999');
-                setCustAddress('Local Counter');
-              }}
             >
-              <UserCheck size={13} color={palette.blue} />
-              <Text style={{ color: palette.blue, fontSize: 11.5, fontWeight: '800' }}>
-                {t('Walk-in Customer', 'सामान्य ग्राहक')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {savedCustomers.length > 0 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {savedCustomers.map((c: any) => (
-                <TouchableOpacity
-                  key={c.id}
-                  style={[
-                    styles.savedCustChip,
-                    { backgroundColor: palette.cardSub, borderColor: palette.border },
-                  ]}
-                  onPress={() => {
-                    setCustName(c.name || '');
-                    setCustPhone(c.phone || '');
-                    setCustAddress(c.address || '');
-                  }}
-                >
-                  <Text style={{ color: palette.text, fontSize: 11.5, fontWeight: '700' }}>
-                    {c.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-
-          <View style={styles.gridTwoInputs}>
-            <View style={{ flex: 1, minWidth: 180, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                {t('Customer Name *', 'ग्राहक का नाम *')}
-              </Text>
-              <TextInput
-                style={[styles.inputClean, { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text }]}
-                placeholder={t('Customer full name', 'ग्राहक का पूरा नाम')}
-                placeholderTextColor={palette.muted}
-                value={custName}
-                onChangeText={setCustName}
-              />
-            </View>
-
-            <View style={{ flex: 1, minWidth: 180, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                {t('Phone / WhatsApp *', 'फ़ोन / व्हाट्सएप (10 अंक) *')}
-              </Text>
-              <TextInput
-                style={[styles.inputClean, { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text }]}
-                placeholder="10-digit number"
-                placeholderTextColor={palette.muted}
-                keyboardType="phone-pad"
-                maxLength={10}
-                value={custPhone}
-                onChangeText={setCustPhone}
-              />
-            </View>
-          </View>
-
-          <View style={styles.gridTwoInputs}>
-            <View style={{ flex: 1, minWidth: 180, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.muted }]}>
-                {t('Address (Optional)', 'पता (वैकल्पिक)')}
-              </Text>
-              <TextInput
-                style={[styles.inputClean, { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text }]}
-                placeholder={t('Village / Area / Mohalla', 'गाँव / मोहल्ला')}
-                placeholderTextColor={palette.muted}
-                value={custAddress}
-                onChangeText={setCustAddress}
-              />
-            </View>
-
-            <View style={{ width: 150, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.text }]}>
-                {t('Bill Date', 'बिल तारीख')}
-              </Text>
-              <TextInput
-                style={[styles.inputClean, { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text }]}
-                value={billDate}
-                onChangeText={setBillDate}
-              />
-            </View>
-          </View>
-
-          <View style={styles.gridTwoInputs}>
-            <View style={{ flex: 1, minWidth: 160, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.muted }]}>
-                {t('Payment Mode', 'भुगतान')}
-              </Text>
-              <View style={styles.wrapRow}>
-                {(['UPI', 'Cash'] as PaymentMode[]).map((m) => {
-                  const active = paymentMode === m;
-                  return (
-                    <TouchableOpacity
-                      key={m}
-                      style={[
-                        styles.modeBtnClean,
-                        {
-                          backgroundColor: active ? palette.blue : palette.cardSub,
-                          borderColor: active ? palette.blue : palette.border,
-                        },
-                      ]}
-                      onPress={() => setPaymentMode(m)}
-                    >
-                      <Text
-                        style={{
-                          color: active ? '#FFFFFF' : palette.text,
-                          fontSize: 12.5,
-                          fontWeight: '800',
-                        }}
-                      >
-                        {m === 'Cash' ? t('Cash', 'कैश') : 'UPI'}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={{ flex: 1, minWidth: 140, gap: 5 }}>
-              <Text style={[styles.fieldLabel, { color: palette.muted }]}>
-                {t('Paid Amount ₹', 'जमा राशि ₹')}
-              </Text>
-              <TextInput
-                style={[styles.inputClean, { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text }]}
-                keyboardType="numeric"
-                placeholder={String(Math.round(liveTotalRupees))}
-                placeholderTextColor={palette.muted}
-                value={paidInput}
-                onChangeText={setPaidInput}
-              />
-            </View>
-          </View>
-
-          <View style={[styles.totalsBlock, { backgroundColor: palette.cardSub, borderColor: palette.border }]}>
-            <View style={styles.summaryLineRow}>
-              <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                {t('Base Subtotal', 'मूल राशि')}
-              </Text>
-              <Text style={[styles.summaryLineVal, { color: palette.text }]}>
-                ₹{subtotalBaseRupees.toLocaleString('en-IN')}
-              </Text>
-            </View>
-
-            <View style={styles.summaryLineRow}>
-              <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                {t('Rate Diff', 'रेट अंतर')}
-              </Text>
-              <Text
-                style={[
-                  styles.summaryLineVal,
-                  { color: rateDiff < 0 ? palette.green : palette.blue },
-                ]}
-              >
-                {rateDiff === 0 ? '₹0' : `${rateDiff > 0 ? '+' : ''}₹${rateDiff}`}
-              </Text>
-            </View>
-
-            <View style={styles.summaryLineRow}>
-              <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                {t('Pending Due', 'बकाया')}
-              </Text>
-              <Text
-                style={[
-                  styles.summaryLineVal,
-                  { color: dueRupees > 0 ? palette.red : palette.green },
-                ]}
-              >
-                ₹{dueRupees.toLocaleString('en-IN')}
-              </Text>
-            </View>
-
-            <View style={[styles.summaryTotalRow, { borderTopColor: palette.border }]}>
-              <Text style={[styles.totalHeading, { color: palette.text }]}>
-                {t('Total', 'कुल राशि')}
-              </Text>
-              <Text style={[styles.totalBigAmount, { color: palette.blue }]}>
-                {formatINR(liveTotalPaise)}
-              </Text>
-            </View>
-          </View>
-
-          <TouchableOpacity
-            style={[styles.confirmCheckoutBtn, { backgroundColor: palette.blue }]}
-            onPress={handleConfirmSale}
-          >
-            <Text style={styles.confirmCheckoutText}>
-              {t('Confirm Bill & Update Stock', 'बिल कन्फर्म करें व स्टॉक घटाएं')}
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={[styles.receiptColBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <View style={styles.cardHeaderFlex}>
-            <View>
-              <Text style={[styles.metaSmall, { color: palette.muted, fontWeight: '700' }]}>
-                {t('INVOICE & RECEIPT', 'बिल व रसीद')}
-              </Text>
-              <Text style={[styles.cardTitle, { color: palette.text }]}>
-                {currentReceipt ? currentReceipt.billNo : `${shopName} • ${shopPhone}`}
-              </Text>
-            </View>
-
-            {currentReceipt && currentReceipt.warrantyMonths > 0 && (
-              <View
-                style={[
-                  styles.pill,
-                  {
-                    borderColor: receiptExpired ? palette.red : palette.green,
-                    backgroundColor: palette.cardSub,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: receiptExpired ? palette.red : palette.green,
-                    fontSize: 11,
-                    fontWeight: '800',
-                  }}
-                >
-                  {receiptStatusLabel}
+              <View style={styles.rowBetween}>
+                <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                  {t('Selected Products', 'चुने हुए सामान')} ({cartLines.length})
+                </Text>
+                <Text style={[styles.captionText, { color: palette.muted }]}>
+                  {t('Edit rate & warranty', 'रेट व वारंटी बदलें')}
                 </Text>
               </View>
-            )}
-          </View>
 
-          {recentBills.length > 0 && (
-            <View style={{ gap: 5 }}>
-              <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                {t('Recent Invoices:', 'हाल के बिल:')}
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {recentBills.map((rb) => {
-                  const sel = currentReceipt?.id === rb.id;
+              <ScrollView
+                style={styles.stepTwoItemsScroll}
+                contentContainerStyle={{ gap: 10 }}
+                showsVerticalScrollIndicator={false}
+              >
+                {cartLines.map((ln) => {
+                  const lineRateNum = getLineRateNum(ln);
+                  const lineWarNum = getLineWarrantyNum(ln);
+                  const unitPrice = (ln.product?.sellPricePaise || 0) / 100;
+                  const rateChanged = lineRateNum !== unitPrice;
+                  const expLabel = getExpiryPreview(billDate, lineWarNum);
+
                   return (
-                    <TouchableOpacity
-                      key={rb.id}
+                    <View
+                      key={ln.key}
                       style={[
-                        styles.savedCustChip,
-                        {
-                          backgroundColor: sel ? palette.blueTint : palette.cardSub,
-                          borderColor: sel ? palette.blue : palette.border,
-                        },
+                        styles.orderLineCard,
+                        { backgroundColor: palette.cardSub, borderColor: palette.border },
                       ]}
-                      onPress={() => setSelectedBill(rb)}
                     >
-                      <Text
-                        style={{
-                          color: sel ? palette.blue : palette.text,
-                          fontSize: 11,
-                          fontWeight: '700',
-                        }}
-                      >
-                        {rb.billNo} • {rb.customerName}
+                      <View style={styles.rowBetween}>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.bodyBold, { color: palette.text }]}
+                          >
+                            {ln.product?.name}
+                          </Text>
+                          <Text style={[styles.captionText, { color: palette.muted }]}>
+                            {t('Unit:', 'यूनिट:')} ₹{unitPrice.toLocaleString('en-IN')} • {ln.qty}{' '}
+                            {ln.product?.unit || 'pc'}
+                          </Text>
+                        </View>
+
+                        <Text
+                          style={{
+                            color: palette.blue,
+                            fontSize: 15,
+                            fontWeight: '700',
+                          }}
+                        >
+                          ₹{(ln.qty * lineRateNum).toLocaleString('en-IN')}
+                        </Text>
+
+                        <TouchableOpacity
+                          onPress={() => handleRemoveLine(ln.key)}
+                          accessibilityLabel={t('Remove item', 'सामान हटाएं')}
+                        >
+                          <Trash2 size={14} color={palette.red} />
+                        </TouchableOpacity>
+                      </View>
+
+                      <View style={styles.orderEditRow}>
+                        <View style={styles.qtyRowCompact}>
+                          <TouchableOpacity
+                            style={[
+                              styles.qtyStepBtn,
+                              { backgroundColor: palette.card, borderColor: palette.border },
+                            ]}
+                            onPress={() => handleUpdateQty(ln.key, -1)}
+                          >
+                            <Minus size={11} color={palette.text} />
+                          </TouchableOpacity>
+                          <Text style={[styles.qtyValueText, { color: palette.text }]}>
+                            {ln.qty}
+                          </Text>
+                          <TouchableOpacity
+                            style={[
+                              styles.qtyStepBtn,
+                              { backgroundColor: palette.card, borderColor: palette.border },
+                            ]}
+                            onPress={() => handleUpdateQty(ln.key, 1)}
+                          >
+                            <Plus size={11} color={palette.text} />
+                          </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.inlineGap6}>
+                          <Text style={[styles.captionText, { color: palette.muted }]}>
+                            {t('Rate ₹', 'रेट ₹')}
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.miniEditInput,
+                              {
+                                width: 76,
+                                backgroundColor: palette.card,
+                                borderColor: rateChanged ? palette.blue : palette.border,
+                                color: palette.text,
+                              },
+                            ]}
+                            keyboardType="numeric"
+                            value={ln.rateInput}
+                            onChangeText={(txt) => handleChangeLineRate(ln.key, txt)}
+                          />
+                        </View>
+
+                        <View style={styles.inlineGap6}>
+                          <Text style={[styles.captionText, { color: palette.muted }]}>
+                            {t('Warranty', 'वारंटी')}
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.miniEditInput,
+                              {
+                                width: 56,
+                                backgroundColor: palette.card,
+                                borderColor: palette.border,
+                                color: palette.text,
+                              },
+                            ]}
+                            keyboardType="numeric"
+                            placeholder="0"
+                            value={ln.warrantyInput}
+                            onChangeText={(txt) => handleChangeLineWarranty(ln.key, txt)}
+                          />
+                        </View>
+                      </View>
+
+                      <Text style={[styles.captionText, { color: palette.muted }]}>
+                        {lineWarNum > 0
+                          ? `${lineWarNum}M ${t('Warranty', 'वारंटी')} • ${t('Exp:', 'समाप्त:')} ${expLabel}`
+                          : t('No Warranty', 'बिना वारंटी')}
                       </Text>
-                    </TouchableOpacity>
+                    </View>
                   );
                 })}
               </ScrollView>
             </View>
-          )}
-
-          {currentReceipt && (
-            <>
-              <View style={[styles.receiptBox, { backgroundColor: palette.cardSub, borderColor: palette.border }]}>
-                <Text style={[styles.itemBold, { color: palette.text }]}>
-                  {currentReceipt.customerName}
-                  {currentReceipt.customerPhone ? ` • ${currentReceipt.customerPhone}` : ''}
-                </Text>
-                <Text style={[styles.metaSmall, { color: palette.muted }]}>
-                  {currentReceipt.productName} × {currentReceipt.qty} ={' '}
-                  <Text style={{ color: palette.blue, fontWeight: '800' }}>
-                    {formatINR(currentReceipt.totalPaise)}
-                  </Text>{' '}
-                  ({currentReceipt.paymentMode})
-                </Text>
-              </View>
-
-              <View style={styles.wrapRow}>
-                <TouchableOpacity
-                  style={[styles.outlineAction, { backgroundColor: palette.cardSub, borderColor: palette.border }]}
-                  onPress={() => openReceiptPdfOrPrint(currentReceipt, receiptStatusLabel)}
-                >
-                  <FileText size={15} color={palette.text} />
-                  <Text style={{ color: palette.text, fontSize: 12, fontWeight: '800' }}>
-                    {t('PDF / Print', 'PDF / प्रिंट')}
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.waAction, { backgroundColor: palette.green }]}
-                  onPress={() => sendReceiptToCustomerWhatsApp(currentReceipt, receiptStatusLabel)}
-                >
-                  <MessageCircle size={15} color="#FFFFFF" />
-                  <Text style={styles.primaryBtnText}>
-                    {t('Send to WhatsApp', 'व्हाट्सएप भेजें')}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          )}
+          </View>
         </View>
-      </View>
-    </ScrollView>
+      )}
+
+      {/* ================= PRE-BILL PRODUCT & DETAILS CONFIRMATION POPUP ================= */}
+      <Modal
+        visible={showReviewModal && !confirmedBill}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowReviewModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: palette.card, borderColor: palette.blue },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.inlineGap10}>
+                <AlertTriangle size={22} color={palette.blue} />
+                <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                  {t('Confirm Items Before Billing', 'बिल से पहले सामान जांचें')}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowReviewModal(false)}
+                accessibilityLabel={t('Close confirmation', 'बंद करें')}
+              >
+                <X size={18} color={palette.muted} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+              {t(
+                'Verify that these are the exact products, quantities, and rates to bill:',
+                'पुष्टि करें कि इन्हीं सामान, मात्रा और रेट का बिल बनाना है:'
+              )}
+            </Text>
+
+            <ScrollView style={{ maxHeight: 220 }} contentContainerStyle={{ gap: 8 }}>
+              {cartLines.map((ln) => {
+                const r = getLineRateNum(ln);
+                const w = getLineWarrantyNum(ln);
+                return (
+                  <View
+                    key={ln.key}
+                    style={[
+                      styles.reviewItemRow,
+                      { backgroundColor: palette.cardSub, borderColor: palette.border },
+                    ]}
+                  >
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text numberOfLines={1} style={[styles.bodyBold, { color: palette.text }]}>
+                        {ln.product?.name}
+                      </Text>
+                      <Text style={[styles.captionText, { color: palette.muted }]}>
+                        {ln.qty} {ln.product?.unit || 'pc'} × ₹{r.toLocaleString('en-IN')} •{' '}
+                        {w > 0 ? `${w}M ${t('Warranty', 'वारंटी')}` : t('No Warranty', 'बिना वारंटी')}
+                      </Text>
+                    </View>
+                    <Text style={{ color: palette.blue, fontSize: 14, fontWeight: '700' }}>
+                      ₹{(ln.qty * r).toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                );
+              })}
+            </ScrollView>
+
+            <View
+              style={[
+                styles.modalDetailsBox,
+                { backgroundColor: palette.cardSub, borderColor: palette.border },
+              ]}
+            >
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Customer', 'ग्राहक')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {custName.trim()} ({custPhone.replace(/\D/g, '')})
+                </Text>
+              </View>
+
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Payment', 'भुगतान')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {paymentMode} • {t('Paid:', 'जमा:')} ₹{paidRupees.toLocaleString('en-IN')}
+                </Text>
+              </View>
+
+              <View style={[styles.grandTotalRow, { borderTopColor: palette.border }]}>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {t('Grand Total', 'कुल राशि')}
+                </Text>
+                <Text style={{ color: palette.blue, fontSize: 21, fontWeight: '700' }}>
+                  {formatINR(grandTotalPaise)}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.wrapGap10}>
+              <TouchableOpacity
+                disabled={isSubmittingBill}
+                style={[
+                  styles.secondaryActionBtn,
+                  { backgroundColor: palette.cardSub, borderColor: palette.border },
+                ]}
+                onPress={() => setShowReviewModal(false)}
+              >
+                <ArrowLeft size={15} color={palette.text} />
+                <Text style={{ color: palette.text, fontSize: 13, fontWeight: '600' }}>
+                  {t('Check / Edit', 'बदलें')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                disabled={isSubmittingBill}
+                style={[
+                  styles.newBillActionBtn,
+                  { backgroundColor: isSubmittingBill ? palette.border : palette.blue },
+                ]}
+                onPress={handleExecuteConfirmedBill}
+              >
+                <Check size={16} color="#FFFFFF" />
+                <Text style={styles.whiteBtnLabel}>
+                  {isSubmittingBill
+                    ? t('Generating...', 'बन रहा है...')
+                    : t('Yes, Generate Bill', 'हाँ, बिल बनाएं')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ================= FINAL BILL GENERATED CONFIRMATION POPUP MODAL ================= */}
+      <Modal
+        visible={Boolean(confirmedBill)}
+        transparent
+        animationType="fade"
+        onRequestClose={handleStartNewBill}
+      >
+        <View style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: palette.card, borderColor: palette.green },
+            ]}
+          >
+            <View style={styles.rowBetween}>
+              <View style={styles.inlineGap12}>
+                <View
+                  style={[
+                    styles.confirmBadgeIcon,
+                    { backgroundColor: palette.greenTint },
+                  ]}
+                >
+                  <CheckCircle2 size={28} color={palette.green} />
+                </View>
+
+                <View style={{ gap: 2 }}>
+                  <Text style={{ color: palette.green, fontSize: 12, fontWeight: '700' }}>
+                    {t('BILL GENERATED SUCCESSFULLY', 'बिल सफलतापूर्वक बन गया')}
+                  </Text>
+                  <Text style={[styles.sectionTitle, { color: palette.text }]}>
+                    {confirmedBill?.billNo}
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                onPress={handleStartNewBill}
+                accessibilityLabel={t('Close modal', 'बंद करें')}
+              >
+                <X size={18} color={palette.muted} />
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={[
+                styles.modalDetailsBox,
+                { backgroundColor: palette.cardSub, borderColor: palette.border },
+              ]}
+            >
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Customer', 'ग्राहक')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {confirmedBill?.customerName} ({confirmedBill?.customerPhone})
+                </Text>
+              </View>
+
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Items', 'सामान')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {confirmedBill?.productName} × {confirmedBill?.qty}
+                </Text>
+              </View>
+
+              <View style={styles.summaryRow}>
+                <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                  {t('Payment Mode', 'भुगतान')}
+                </Text>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {confirmedBill?.paymentMode}
+                </Text>
+              </View>
+
+              <View style={[styles.grandTotalRow, { borderTopColor: palette.border }]}>
+                <Text style={[styles.bodyBold, { color: palette.text }]}>
+                  {t('Total Amount', 'कुल राशि')}
+                </Text>
+                <Text style={{ color: palette.blue, fontSize: 22, fontWeight: '700' }}>
+                  {formatINR(confirmedBill?.totalPaise || 0)}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.wrapGap10}>
+              <TouchableOpacity
+                style={[
+                  styles.secondaryActionBtn,
+                  { backgroundColor: palette.cardSub, borderColor: palette.border },
+                ]}
+                onPress={() =>
+                  openReceiptPdfOrPrint(confirmedBill as any, confirmedStatusLabel)
+                }
+              >
+                <FileText size={15} color={palette.text} />
+                <Text style={{ color: palette.text, fontSize: 13, fontWeight: '600' }}>
+                  {t('PDF / Print', 'PDF / प्रिंट')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.whatsappActionBtn,
+                  { backgroundColor: palette.green },
+                ]}
+                onPress={() =>
+                  sendReceiptToCustomerWhatsApp(
+                    confirmedBill as any,
+                    confirmedStatusLabel
+                  )
+                }
+              >
+                <MessageCircle size={15} color="#FFFFFF" />
+                <Text style={styles.whiteBtnLabel}>
+                  {t('WhatsApp', 'व्हाट्सएप')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.newBillActionBtn,
+                  { backgroundColor: palette.blue },
+                ]}
+                onPress={handleStartNewBill}
+              >
+                <Plus size={15} color="#FFFFFF" />
+                <Text style={styles.whiteBtnLabel}>
+                  {t('New Bill', 'नया बिल')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  sectionRow: {
+  rootStack: {
+    gap: 20,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  inlineGap6: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineGap8: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  inlineGap10: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  inlineGap12: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  rowGap8: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  wrapGap8: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 18,
+    gap: 8,
+    alignItems: 'center',
+  },
+  wrapGap10: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    alignItems: 'center',
+  },
+  wrapGap12: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    alignItems: 'center',
+  },
+
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  bodyBold: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  secondaryLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  captionText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+
+  // Stepper
+  stepperBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  stepItem: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  stepCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepLabelText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  stepConnector: {
+    width: 1,
+    height: 32,
+    marginHorizontal: 16,
+  },
+
+  // Step 1: 65% / 35%
+  stepOneColumns: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 20,
     alignItems: 'flex-start',
   },
-  catalogBox: {
-    flex: 1.45,
-    minWidth: 440,
+  catalogColumn: {
+    flex: 1.85,
+    minWidth: 460,
     padding: 20,
-    borderRadius: 18,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 16,
+  },
+  cartColumn: {
+    flex: 1,
+    minWidth: 320,
+    padding: 20,
+    borderRadius: 16,
     borderWidth: 1,
     gap: 14,
   },
-  cartBox: {
-    flex: 1,
-    minWidth: 360,
-    padding: 20,
-    borderRadius: 18,
+  quickItemBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  quickDrawer: {
+    padding: 14,
+    borderRadius: 14,
     borderWidth: 1,
     gap: 12,
   },
-  cartScrollArea: {
-    maxHeight: 380,
+  actionBtnCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 10,
   },
-  cartFooterProceedBtn: {
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 11,
+  whiteBtnLabel: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  searchField: {
+    flex: 1,
+    fontSize: 14,
+    height: '100%',
+  },
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  catalogGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  productCard: {
+    width: 220,
+    flexGrow: 1,
+    maxWidth: 265,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 10,
+    justifyContent: 'space-between',
+  },
+  productCardTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  productThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    borderWidth: 1,
+    backgroundColor: '#E2E8F0',
+  },
+  productCardBottom: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  addCartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+
+  // Cart Queue
+  clearCartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  emptyCartState: {
+    paddingVertical: 38,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    gap: 8,
+  },
+  cartItemsScroll: {
+    maxHeight: 390,
+  },
+  cartLineItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  qtyRowCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  qtyStepBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  qtyValueText: {
+    fontSize: 13,
+    fontWeight: '700',
+    minWidth: 18,
+    textAlign: 'center',
+  },
+  cartSummaryFooter: {
+    paddingTop: 14,
+    borderTopWidth: 1,
+    gap: 10,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  primaryBtnFull: {
+    height: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
     marginTop: 4,
   },
-  billingBox: {
-    flex: 1.25,
-    minWidth: 400,
+
+  // Step 2: 60% / 40%
+  stepTwoColumns: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 20,
+    alignItems: 'flex-start',
+  },
+  customerColumn: {
+    flex: 1.5,
+    minWidth: 440,
+    padding: 22,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 16,
+  },
+  summaryColumn: {
+    flex: 1,
+    minWidth: 340,
+    gap: 18,
+  },
+  backActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  walkInBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  formStack: {
+    gap: 14,
+  },
+  twoColFields: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+    alignItems: 'flex-end',
+  },
+  inputBase: {
+    height: 44,
+    borderRadius: 11,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  calendarBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarBox: {
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 10,
+  },
+  weekRow: {
+    flexDirection: 'row',
+  },
+  weekCell: {
+    width: '14.28%',
+    textAlign: 'center',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  daysMatrix: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  dayBlank: {
+    width: '14.28%',
+    height: 32,
+  },
+  dayBtn: {
+    width: '13.5%',
+    margin: '0.39%',
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedWrap: {
+    flexDirection: 'row',
+    height: 44,
+    padding: 4,
+    borderRadius: 11,
+    borderWidth: 1,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  paymentMetaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  attachedSummaryBlock: {
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 9,
+  },
+  grandTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 12,
+    marginTop: 4,
+    borderTopWidth: 1,
+  },
+  grandTotalValue: {
+    fontSize: 25,
+    fontWeight: '700',
+  },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  completeBillingBtn: {
+    height: 46,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+
+  orderItemsCard: {
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    gap: 14,
+  },
+  stepTwoItemsScroll: {
+    maxHeight: 460,
+  },
+  orderLineCard: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  orderEditRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  miniEditInput: {
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 8,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+
+  // Confirmation & Pre-Bill Review Modals
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 500,
     padding: 22,
     borderRadius: 18,
-    borderWidth: 1,
-    gap: 14,
+    borderWidth: 1.5,
+    gap: 16,
   },
-  receiptColBox: {
+  reviewItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  modalDetailsBox: {
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 8,
+  },
+  confirmBadgeIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryActionBtn: {
     flex: 1,
-    minWidth: 350,
-    padding: 20,
-    borderRadius: 18,
+    minWidth: 120,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: 11,
     borderWidth: 1,
-    gap: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
   },
-  cardHeaderFlex: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
-  inlineStatsRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cardTitle: { fontSize: 16, fontWeight: '800' },
-  checkoutSectionTitle: { fontSize: 16, fontWeight: '800' },
-  clearBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
-  jumpBillingBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 8, borderWidth: 1 },
-  quickAddToggleBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
-  quickAddBox: { padding: 14, borderRadius: 14, borderWidth: 1.5, gap: 10 },
-  miniCatChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1 },
-  quickAddSubmitBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 9 },
-  walkInChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 9, borderWidth: 1 },
-  savedCustChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
-  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
-  gridTwoInputs: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-end' },
-  chipBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 42, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12 },
-  searchInput: { flex: 1, fontSize: 13.5, fontWeight: '600', height: '100%' },
-  productGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  gridProdCard: { width: 225, flexGrow: 1, maxWidth: 270, padding: 12, borderRadius: 14, borderWidth: 1.5, gap: 10, justifyContent: 'space-between' },
-  gridTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  gridThumb: { width: 50, height: 50, borderRadius: 10, backgroundColor: '#E2E8F0' },
-  gridBottomRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  gridAddBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
-  gridAddBtnText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
-  itemBold: { fontSize: 13.5, fontWeight: '700' },
-  metaSmall: { fontSize: 11.5, fontWeight: '500' },
-  cartLineCard: { padding: 12, borderRadius: 12, borderWidth: 1, gap: 8 },
-  lineControlsRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
-  inlineFieldGroup: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  miniFieldLbl: { fontSize: 11, fontWeight: '700' },
-  qtyStepper: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  stepBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepQtyText: { fontSize: 13, fontWeight: '800', minWidth: 18, textAlign: 'center' },
-  onPointInput: { width: 78, height: 32, borderRadius: 8, borderWidth: 1, paddingHorizontal: 8, fontSize: 12.5, fontWeight: '700' },
-  totalsBlock: { padding: 12, borderRadius: 12, borderWidth: 1, gap: 7 },
-  summaryLineRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  summaryLineVal: { fontSize: 13, fontWeight: '700' },
-  summaryTotalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, marginTop: 2, borderTopWidth: 1 },
-  totalHeading: { fontSize: 15, fontWeight: '800' },
-  totalBigAmount: { fontSize: 21, fontWeight: '800' },
-  confirmCheckoutBtn: { paddingVertical: 13, paddingHorizontal: 18, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  confirmCheckoutText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  fieldLabel: { fontSize: 12, fontWeight: '700' },
-  inputClean: { height: 40, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, fontSize: 13, fontWeight: '600' },
-  modeBtnClean: { paddingHorizontal: 14, height: 38, borderRadius: 9, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
-  pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, borderWidth: 1 },
-  receiptBox: { padding: 12, borderRadius: 12, borderWidth: 1, gap: 4 },
-  outlineAction: { flex: 1, minWidth: 115, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  waAction: { flex: 1.25, minWidth: 135, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  whatsappActionBtn: {
+    flex: 1.2,
+    minWidth: 130,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  newBillActionBtn: {
+    flex: 1,
+    minWidth: 120,
+    height: 42,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
 });
