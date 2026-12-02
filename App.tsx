@@ -17,11 +17,8 @@ import { InfoPage } from './src/customer/InfoPage';
 import { CustomerDock } from './src/components/CustomerDock';
 
 import { OwnerAuthPage } from './src/owner/OwnerAuthPage';
-import { RequestsPage } from './src/owner/RequestsPage';
-import { StoreManagePage } from './src/owner/StoreManagePage';
-import { FinancePage } from './src/owner/FinancePage';
 import { DesktopBillingPage } from './src/owner/DesktopBillingPage';
-import { OwnerDock } from './src/components/OwnerDock';
+import { MobileOwnerShell } from './src/mobileOwner/MobileOwnerShell';
 
 const MainApp = () => {
   const {
@@ -31,7 +28,6 @@ const MainApp = () => {
     customerMode,
     repairTab,
     storeTab,
-    ownerTab,
     isShopOpen,
   } = useTheme();
   const { width } = useWindowDimensions();
@@ -72,18 +68,7 @@ const MainApp = () => {
       return <DesktopBillingPage />;
     }
 
-    switch (ownerTab) {
-      case 'requests':
-        return <StoreManagePage />;
-      case 'repairs':
-        return <RequestsPage />;
-      case 'store':
-        return <StoreManagePage />;
-      case 'finance':
-        return <FinancePage />;
-      default:
-        return <StoreManagePage />;
-    }
+    return <MobileOwnerShell />;
   };
 
   return (
@@ -105,12 +90,7 @@ const MainApp = () => {
 
       {route === 'owner_login' && <OwnerAuthPage />}
 
-      {route === 'owner' && (
-        <>
-          {renderOwnerScreen()}
-          {!isDesktopOwner && <OwnerDock />}
-        </>
-      )}
+      {route === 'owner' && renderOwnerScreen()}
     </View>
   );
 };
