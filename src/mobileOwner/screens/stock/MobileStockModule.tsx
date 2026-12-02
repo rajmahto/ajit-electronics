@@ -337,7 +337,7 @@ export const MobileStockModule: React.FC<Props> = ({ tokens }) => {
                   imageUri: photoUri,
                   category: categoryKey,
                   customCategory: resolvedCategoryLabel,
-                  quality: draft.quality.trim() || it.quality || 'Standard Grade',
+                  quality: draft.quality.trim() || 'Standard Grade',
                   unit: cleanUnit,
                   costPricePaise: Math.round(costRs * 100),
                   sellPricePaise: Math.round(sellRs * 100),
@@ -345,6 +345,7 @@ export const MobileStockModule: React.FC<Props> = ({ tokens }) => {
                   modelOrVariant: draft.modelOrVariant.trim(),
                   description: draft.description.trim(),
                   lowStockThreshold: threshold,
+                  needsDetails: false,
                 }
               : it
           )
@@ -667,6 +668,20 @@ export const MobileStockModule: React.FC<Props> = ({ tokens }) => {
                           : `${stock} ${item.unit || 'pcs'}`}
                       </Text>
                     </View>
+                    {Boolean(item.needsDetails) && (
+                      <View
+                        style={[
+                          styles.badge,
+                          { backgroundColor: 'rgba(37,99,235,0.12)' },
+                        ]}
+                      >
+                        <Text
+                          style={[styles.badgeText, { color: tokens.accent }]}
+                        >
+                          {t('Details Pending', 'विवरण बाकी')}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                 </View>
 
@@ -810,7 +825,13 @@ const styles = StyleSheet.create({
   thumbLetter: { fontSize: 20, fontWeight: '800' },
   prodName: { fontSize: 14, fontWeight: '700' },
   prodMeta: { fontSize: 11.5 },
-  bottomMeta: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  bottomMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+    flexWrap: 'wrap',
+  },
   priceText: { fontSize: 13.5, fontWeight: '800' },
   badge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 7 },
   badgeText: { fontSize: 10.5, fontWeight: '700' },

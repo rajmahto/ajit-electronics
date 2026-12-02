@@ -1,5 +1,7 @@
 import type { PaymentMode } from '../../../context/InventoryContext';
 
+export type BillingStep = 'catalog' | 'cart' | 'success';
+
 export interface MobileCartItem {
   productId: string;
   name: string;
@@ -11,17 +13,21 @@ export interface MobileCartItem {
   availableStock: number;
   qty: number;
   warrantyMonths: number;
+  isQuickItem?: boolean;
+  quality?: string;
+}
+
+export interface GeneratedInvoiceLineItem {
+  name: string;
+  brand: string;
+  qty: number;
+  sellPricePaise: number;
+  totalPaise: number;
 }
 
 export interface GeneratedInvoiceSummary {
   billNo: string;
-  items: {
-    name: string;
-    brand: string;
-    qty: number;
-    sellPricePaise: number;
-    totalPaise: number;
-  }[];
+  items: GeneratedInvoiceLineItem[];
   subtotalPaise: number;
   gstPaise: number;
   grandTotalPaise: number;
@@ -31,5 +37,3 @@ export interface GeneratedInvoiceSummary {
   dateLabel: string;
   warrantyMonths: number;
 }
-
-export type BillingStep = 'catalog' | 'cart' | 'success';

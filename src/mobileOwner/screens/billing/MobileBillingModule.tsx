@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Sparkles } from 'lucide-react-native';
 import { useInventory, PaymentMode } from '../../../context/InventoryContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { DashboardCard } from '../../components/common/DashboardCard';
@@ -16,6 +17,7 @@ import { ProductCatalogStep } from './ProductCatalogStep';
 import { CartReviewStep } from './CartReviewStep';
 import { InvoiceSuccessStep } from './InvoiceSuccessStep';
 import { BillHistoryModal } from './BillHistoryModal';
+import { QuickItemModal } from './QuickItemModal';
 import type {
   BillingStep,
   GeneratedInvoiceSummary,
@@ -74,6 +76,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
   const items: any[] = Array.isArray(invCtx?.items) ? invCtx.items : [];
   const bills: any[] = Array.isArray(invCtx?.bills) ? invCtx.bills : [];
   const recordSaleAndBill = invCtx?.recordSaleAndBill;
+  const addNewProduct = invCtx?.addNewProduct;
 
   const settings = useMemo(() => loadBillingSettings(), []);
 
@@ -94,6 +97,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
     useState<GeneratedInvoiceSummary | null>(null);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
+  const [quickItemModalOpen, setQuickItemModalOpen] = useState(false);
 
   const getProductSellPaise = (product: any): number => {
     if (Number(product?.sellPricePaise || 0) > 0) {
@@ -144,6 +148,35 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
     });
   };
 
+  const handleAddQuickItem = (payload: {
+    name: string;
+    sellRateRupees: number;
+    qty: number;
+    unit: string;
+  }) => {
+    const quickId = `quick-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const sellPricePaise = Math.round(payload.sellRateRupees * 100);
+
+    setCustomGrandTotalPaise(null);
+    setCart((prev) => [
+      ...prev,
+      {
+        productId: quickId,
+        name: payload.name,
+        brand: 'Generic',
+        category: 'other',
+        unit: payload.unit || 'pcs',
+        costPricePaise: 0,
+        sellPricePaise,
+        availableStock: payload.qty,
+        qty: payload.qty,
+        warrantyMonths: settings.defaultWarrantyMonths || 12,
+        isQuickItem: true,
+        quality: 'Pending Details',
+      },
+    ]);
+  };
+
   const handleUpdateQty = (productId: string, delta: number) => {
     setCustomGrandTotalPaise(null);
     setCart((prev) => {
@@ -152,8 +185,12 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
           if (c.productId !== productId) return c;
           const next = c.qty + delta;
           if (next <= 0) return null;
-          if (next > c.availableStock) return c;
-          return { ...c, qty: next };
+          if (!c.isQuickItem && next > c.availableStock) return c;
+          return {
+            ...c,
+            qty: next,
+            availableStock: c.isQuickItem ? next : c.availableStock,
+          };
         })
         .filter(Boolean) as MobileCartItem[];
     });
@@ -185,6 +222,67 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
 
   const finalPreviewTotalPaise =
     customGrandTotalPaise !== null ? customGrandTotalPaise : computedTotalPaise;
+
+  const ensureQuickItemInInventory = (
+    line: MobileCartItem,
+    effectiveSellRupees: number
+  ): string => {
+    if (!line.isQuickItem) return line.productId;
+
+    const existing = items.find(
+      (it: any) =>
+        String(it.name || '').trim().toLowerCase() ===
+        line.name.trim().toLowerCase()
+    );
+    if (existing?.id) return existing.id;
+
+    let createdId = line.productId;
+    if (typeof addNewProduct === 'function') {
+      const res = addNewProduct({
+        name: line.name,
+        brand: 'Generic',
+        imageUri: '',
+        category: 'other',
+        customCategory: 'Other',
+        quality: 'Pending Details',
+        unit: line.unit || 'pcs',
+        costRupees: 0,
+        sellRupees: effectiveSellRupees,
+        openingStock: line.qty,
+        warrantyMonths: line.warrantyMonths,
+      });
+      if (res?.item?.id) {
+        createdId = res.item.id;
+      } else if (res?.id) {
+        createdId = res.id;
+      }
+    }
+
+    if (typeof invCtx?.setItems === 'function') {
+      invCtx.setItems((prev: any[]) => {
+        if (!Array.isArray(prev)) return prev;
+        return prev.map((it) => {
+          const matchesCreated =
+            it.id === createdId ||
+            (String(it.name || '').trim().toLowerCase() ===
+              line.name.trim().toLowerCase() &&
+              it.needsDetails !== false);
+          if (!matchesCreated) return it;
+          if (it.id === createdId || !createdId.startsWith('quick-')) {
+            createdId = it.id;
+          }
+          return {
+            ...it,
+            needsDetails: true,
+            sellPricePaise: Math.round(effectiveSellRupees * 100),
+            currentStock: Math.max(Number(it.currentStock || 0), line.qty),
+          };
+        });
+      });
+    }
+
+    return createdId;
+  };
 
   const executeBillGeneration = async () => {
     if (cart.length === 0 || isSaving) return;
@@ -220,9 +318,10 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
           line.qty * line.sellPricePaise * scaleFactor
         );
         const rateRupees = effectiveLinePaise / Math.max(1, line.qty) / 100;
+        const resolvedProductId = ensureQuickItemInInventory(line, rateRupees);
 
         const res = recordSaleAndBill({
-          productId: line.productId,
+          productId: resolvedProductId,
           qty: line.qty,
           sellRateRupees: rateRupees,
           paymentMode,
@@ -325,6 +424,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
     }
 
     for (const c of cart) {
+      if (c.isQuickItem) continue;
       const freshItem = items.find((it: any) => it.id === c.productId);
       const stock = Number(freshItem?.currentStock ?? c.availableStock);
       if (stock < c.qty) {
@@ -358,6 +458,28 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
         onOpenCart={() => setStep('cart')}
         onOpenHistory={() => setShowHistoryModal(true)}
       />
+
+      {step !== 'success' && (
+        <View style={styles.quickStrip}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => setQuickItemModalOpen(true)}
+            style={[
+              styles.quickBtn,
+              {
+                backgroundColor: tokens.cardBg,
+                borderColor: tokens.cardBorder,
+                borderWidth: tokens.hairlineWidth,
+              },
+            ]}
+          >
+            <Sparkles size={14} color={tokens.accent} />
+            <Text style={[styles.quickBtnText, { color: tokens.textPrimary }]}>
+              {t('+ Quick Unlisted Item', '+ क्विक नया सामान')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {step === 'catalog' && (
         <ProductCatalogStep
@@ -405,6 +527,13 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
         />
       )}
 
+      <QuickItemModal
+        visible={quickItemModalOpen}
+        tokens={tokens}
+        onClose={() => setQuickItemModalOpen(false)}
+        onAddQuickItem={handleAddQuickItem}
+      />
+
       <BillHistoryModal
         visible={showHistoryModal}
         tokens={tokens}
@@ -412,7 +541,6 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
         onClose={() => setShowHistoryModal(false)}
       />
 
-      {/* App-Matched Confirmation Pop-up */}
       <Modal
         visible={confirmModalVisible}
         transparent
@@ -473,10 +601,14 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
               />
 
               <View style={styles.confirmRow}>
-                <Text style={[styles.confirmTotalKey, { color: tokens.textPrimary }]}>
+                <Text
+                  style={[styles.confirmTotalKey, { color: tokens.textPrimary }]}
+                >
                   {t('Total Amount', 'कुल राशि')}
                 </Text>
-                <Text style={[styles.confirmTotalVal, { color: tokens.accent }]}>
+                <Text
+                  style={[styles.confirmTotalVal, { color: tokens.accent }]}
+                >
                   {formatRupees(finalPreviewTotalPaise, true)}
                 </Text>
               </View>
@@ -495,7 +627,9 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
                   },
                 ]}
               >
-                <Text style={[styles.cancelBtnText, { color: tokens.textPrimary }]}>
+                <Text
+                  style={[styles.cancelBtnText, { color: tokens.textPrimary }]}
+                >
                   {t('Cancel', 'रद्द करें')}
                 </Text>
               </TouchableOpacity>
@@ -521,6 +655,23 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  quickStrip: {
+    paddingHorizontal: 18,
+    paddingBottom: 6,
+    flexDirection: 'row',
+  },
+  quickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  quickBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
