@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import { getMobileThemeTokens } from './theme/mobileTheme';
@@ -21,16 +21,38 @@ export const MobileOwnerShell: React.FC = () => {
     [theme, accentColor]
   );
 
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.style.backgroundColor = tokens.canvasBg;
+      document.body.style.backgroundColor = tokens.canvasBg;
+      document.body.style.overscrollBehavior = 'none';
+      return () => {
+        document.body.style.overscrollBehavior = '';
+      };
+    }
+  }, [tokens.canvasBg]);
+
   const handleNavigate = (tab: PrimaryMobileTab) => {
     setActiveTab(tab);
   };
 
+  const webShellStyle: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          overscrollBehavior: 'none',
+        } as ViewStyle)
+      : {};
+
   return (
     <SafeAreaView
       edges={['top', 'left', 'right']}
-      style={[styles.root, { backgroundColor: tokens.canvasBg }]}
+      style={[
+        styles.root,
+        webShellStyle,
+        { backgroundColor: tokens.canvasBg },
+      ]}
     >
-      <View style={styles.body}>
+      <View style={[styles.body, { backgroundColor: tokens.canvasBg }]}>
         {activeTab === 'dashboard' && (
           <MobileOwnerDashboard tokens={tokens} onNavigate={handleNavigate} />
         )}
@@ -52,6 +74,12 @@ export const MobileOwnerShell: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  body: { flex: 1 },
+  root: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  body: {
+    flex: 1,
+    overflow: 'hidden',
+  },
 });

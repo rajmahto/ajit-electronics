@@ -11,7 +11,7 @@ import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutDashboard, Menu, Package, ReceiptText } from 'lucide-react-native';
 import { useLanguage } from '../../../context/LanguageContext';
-import { type MobileThemeTokens } from '../../theme/mobileTheme';
+import { withAlpha, type MobileThemeTokens } from '../../theme/mobileTheme';
 
 export type PrimaryMobileTab = 'dashboard' | 'billing' | 'stock' | 'more';
 
@@ -21,7 +21,11 @@ interface Props {
   tokens: MobileThemeTokens;
 }
 
-export const FloatingGlassDock: React.FC<Props> = ({ activeTab, onSelectTab, tokens }) => {
+export const FloatingGlassDock: React.FC<Props> = ({
+  activeTab,
+  onSelectTab,
+  tokens,
+}) => {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
 
@@ -37,11 +41,16 @@ export const FloatingGlassDock: React.FC<Props> = ({ activeTab, onSelectTab, tok
     { key: 'more', en: 'More', hi: 'और', Icon: Menu },
   ];
 
-  const webBackdrop: ViewStyle =
+  const isLightSurface = tokens.canvasBg.toUpperCase() === '#F8FAFC';
+  const glassSurfaceBg = isLightSurface
+    ? 'rgba(255, 255, 255, 0.64)'
+    : withAlpha(tokens.cardBg, 0.66);
+
+  const webGlassStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
-          backdropFilter: 'blur(20px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+          backdropFilter: 'blur(18px) saturate(170%)',
+          WebkitBackdropFilter: 'blur(18px) saturate(170%)',
         } as ViewStyle)
       : {};
 
@@ -51,23 +60,28 @@ export const FloatingGlassDock: React.FC<Props> = ({ activeTab, onSelectTab, tok
       style={[
         styles.wrap,
         {
-          paddingBottom: Math.max(insets.bottom + 6, 16),
+          bottom: Math.max(insets.bottom, 10),
         },
       ]}
     >
       <View
         style={[
           styles.dock,
-          webBackdrop,
+          webGlassStyle,
           {
-            backgroundColor: tokens.dockBg,
+            backgroundColor: glassSurfaceBg,
             borderColor: tokens.dockBorder,
             borderWidth: tokens.hairlineWidth,
           },
         ]}
       >
         {Platform.OS === 'ios' && (
-          <BlurView intensity={28} tint="default" pointerEvents="none" style={StyleSheet.absoluteFill} />
+          <BlurView
+            intensity={28}
+            tint={isLightSurface ? 'light' : 'dark'}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+          />
         )}
 
         {tabs.map(({ key, en, hi, Icon }) => {
@@ -112,7 +126,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 18,
     right: 18,
-    bottom: 0,
     alignItems: 'center',
     zIndex: 50,
   },
