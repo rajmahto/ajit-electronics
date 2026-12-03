@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -92,6 +92,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
   const [customGrandTotalPaise, setCustomGrandTotalPaise] = useState<
     number | null
   >(null);
+  const [paidRupeesText, setPaidRupeesText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [completedInvoice, setCompletedInvoice] =
     useState<GeneratedInvoiceSummary | null>(null);
@@ -223,6 +224,18 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
   const finalPreviewTotalPaise =
     customGrandTotalPaise !== null ? customGrandTotalPaise : computedTotalPaise;
 
+  useEffect(() => {
+    setPaidRupeesText(String(Math.round(finalPreviewTotalPaise / 100)));
+  }, [finalPreviewTotalPaise]);
+
+  const parsedPaidPaise = useMemo(() => {
+    const raw = parseFloat(paidRupeesText || '0');
+    if (Number.isNaN(raw) || raw <= 0) return 0;
+    return Math.min(finalPreviewTotalPaise, Math.round(raw * 100));
+  }, [paidRupeesText, finalPreviewTotalPaise]);
+
+  const parsedDuePaise = Math.max(0, finalPreviewTotalPaise - parsedPaidPaise);
+
   const ensureQuickItemInInventory = (
     line: MobileCartItem,
     effectiveSellRupees: number
@@ -290,6 +303,8 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
 
     const cleanName = customerName.trim();
     const cleanPhoneDigits = customerPhone.replace(/\D/g, '');
+    const paidPaise = parsedPaidPaise;
+    const duePaise = parsedDuePaise;
 
     setIsSaving(true);
 
@@ -347,12 +362,35 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
         });
       }
 
+      if (typeof invCtx?.setBills === 'function') {
+        invCtx.setBills((prev: any[]) => {
+          if (!Array.isArray(prev) || prev.length === 0) return prev;
+          return prev.map((b, idx) =>
+            idx === 0 || b.billNo === firstBillNo
+              ? {
+                  ...b,
+                  paidPaise,
+                  duePaise,
+                  paymentStatus:
+                    duePaise === 0
+                      ? 'Paid'
+                      : paidPaise > 0
+                        ? 'Partial Udhari'
+                        : 'Full Udhari',
+                }
+              : b
+          );
+        });
+      }
+
       setCompletedInvoice({
         billNo: firstBillNo || `AE-${Date.now().toString().slice(-6)}`,
         items: invoiceLineItems,
         subtotalPaise,
         gstPaise,
         grandTotalPaise: finalPreviewTotalPaise,
+        paidPaise,
+        duePaise,
         customerName: isWalkInCustomer
           ? t('Walk-in Customer', 'दुकान ग्राहक')
           : cleanName,
@@ -370,6 +408,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
       setCustomerName('');
       setCustomerPhone('');
       setCustomGrandTotalPaise(null);
+      setPaidRupeesText('');
       setStep('success');
     } catch (err: any) {
       Alert.alert(
@@ -505,6 +544,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
           gstRatePercent={settings.gstRatePercent}
           gstType={settings.gstType}
           customGrandTotalPaise={customGrandTotalPaise}
+          paidRupeesText={paidRupeesText}
           isSaving={isSaving}
           onUpdateQty={handleUpdateQty}
           onRemoveItem={handleRemoveItem}
@@ -514,6 +554,7 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
           onChangePaymentMode={setPaymentMode}
           onChangeWarrantyMonths={setWarrantyMonths}
           onChangeCustomGrandTotalPaise={setCustomGrandTotalPaise}
+          onChangePaidRupeesText={setPaidRupeesText}
           onBackToCatalog={() => setStep('catalog')}
           onGenerateBill={handleGenerateBill}
         />
@@ -610,6 +651,29 @@ export const MobileBillingModule: React.FC<Props> = ({ tokens }) => {
                   style={[styles.confirmTotalVal, { color: tokens.accent }]}
                 >
                   {formatRupees(finalPreviewTotalPaise, true)}
+                </Text>
+              </View>
+
+              <View style={styles.confirmRow}>
+                <Text style={[styles.confirmKey, { color: tokens.textMuted }]}>
+                  {t('Paid Now', 'अभी जमा')}
+                </Text>
+                <Text style={[styles.confirmVal, { color: '#059669' }]}>
+                  {formatRupees(parsedPaidPaise, true)}
+                </Text>
+              </View>
+
+              <View style={styles.confirmRow}>
+                <Text style={[styles.confirmKey, { color: tokens.textMuted }]}>
+                  {t('Udhari', 'उधारी')}
+                </Text>
+                <Text
+                  style={[
+                    styles.confirmVal,
+                    { color: parsedDuePaise > 0 ? '#DC2626' : '#059669' },
+                  ]}
+                >
+                  {formatRupees(parsedDuePaise, true)}
                 </Text>
               </View>
             </View>

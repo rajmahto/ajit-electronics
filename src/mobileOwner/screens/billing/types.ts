@@ -31,6 +31,8 @@ export interface GeneratedInvoiceSummary {
   subtotalPaise: number;
   gstPaise: number;
   grandTotalPaise: number;
+  paidPaise?: number;
+  duePaise?: number;
   customerName: string;
   customerPhone: string;
   paymentMode: PaymentMode;

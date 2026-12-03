@@ -24,9 +24,18 @@ export const MobileOwnerShell: React.FC = () => {
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       document.documentElement.style.backgroundColor = tokens.canvasBg;
+      document.documentElement.style.height = '100dvh';
+      document.documentElement.style.overflow = 'hidden';
       document.body.style.backgroundColor = tokens.canvasBg;
+      document.body.style.height = '100dvh';
+      document.body.style.overflow = 'hidden';
       document.body.style.overscrollBehavior = 'none';
+      document.body.style.margin = '0';
       return () => {
+        document.documentElement.style.height = '';
+        document.documentElement.style.overflow = '';
+        document.body.style.height = '';
+        document.body.style.overflow = '';
         document.body.style.overscrollBehavior = '';
       };
     }
@@ -39,6 +48,7 @@ export const MobileOwnerShell: React.FC = () => {
   const webShellStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
+          height: '100dvh',
           overscrollBehavior: 'none',
         } as ViewStyle)
       : {};

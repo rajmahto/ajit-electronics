@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Keyboard,
-  Platform,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,20 +11,22 @@ import {
 import {
   ArrowLeft,
   Banknote,
+  Check,
   Edit3,
-  FileCheck2,
   Minus,
   Plus,
-  ShieldCheck,
+  ReceiptText,
+  Shield,
   Smartphone,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react-native';
-import { useLanguage } from '../../../context/LanguageContext';
-import { formatRupees, type MobileThemeTokens } from '../../theme/mobileTheme';
-import { DashboardCard } from '../../components/common/DashboardCard';
-import type { MobileCartItem } from './types';
 import type { PaymentMode } from '../../../context/InventoryContext';
+import { useLanguage } from '../../../context/LanguageContext';
+import { DashboardCard } from '../../components/common/DashboardCard';
+import { formatRupees, type MobileThemeTokens } from '../../theme/mobileTheme';
+import type { MobileCartItem } from './types';
 
 interface Props {
   tokens: MobileThemeTokens;
@@ -39,18 +40,22 @@ interface Props {
   gstRatePercent: number;
   gstType: 'inclusive' | 'exclusive';
   customGrandTotalPaise: number | null;
+  paidRupeesText: string;
   isSaving: boolean;
   onUpdateQty: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
   onToggleWalkIn: () => void;
   onChangeCustomerName: (v: string) => void;
   onChangeCustomerPhone: (v: string) => void;
-  onChangePaymentMode: (v: PaymentMode) => void;
-  onChangeWarrantyMonths: (v: number) => void;
-  onChangeCustomGrandTotalPaise: (nextPaise: number | null) => void;
+  onChangePaymentMode: (m: PaymentMode) => void;
+  onChangeWarrantyMonths: (months: number) => void;
+  onChangeCustomGrandTotalPaise: (paise: number | null) => void;
+  onChangePaidRupeesText: (v: string) => void;
   onBackToCatalog: () => void;
   onGenerateBill: () => void;
 }
+
+const WARRANTY_OPTIONS = [0, 3, 6, 12, 24, 36];
 
 export const CartReviewStep: React.FC<Props> = ({
   tokens,
@@ -64,6 +69,7 @@ export const CartReviewStep: React.FC<Props> = ({
   gstRatePercent,
   gstType,
   customGrandTotalPaise,
+  paidRupeesText,
   isSaving,
   onUpdateQty,
   onRemoveItem,
@@ -73,144 +79,135 @@ export const CartReviewStep: React.FC<Props> = ({
   onChangePaymentMode,
   onChangeWarrantyMonths,
   onChangeCustomGrandTotalPaise,
+  onChangePaidRupeesText,
   onBackToCatalog,
   onGenerateBill,
 }) => {
   const { t } = useLanguage();
-  const scrollRef = useRef<any>(null);
+  const [editTotalModal, setEditTotalModal] = useState(false);
+  const [totalDraftRupees, setTotalDraftRupees] = useState('');
+  const [isPartialPayment, setIsPartialPayment] = useState(false);
 
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [customerSectionY, setCustomerSectionY] = useState(220);
-  const [totalSectionY, setTotalSectionY] = useState(500);
-  const [lastFocusedY, setLastFocusedY] = useState(220);
-
-  const subtotalPaise = cart.reduce(
-    (sum, item) => sum + item.qty * item.sellPricePaise,
-    0
+  const subtotalPaise = useMemo(
+    () => cart.reduce((sum, item) => sum + item.qty * item.sellPricePaise, 0),
+    [cart]
   );
 
-  let gstPaise = 0;
-  let computedTotalPaise = subtotalPaise;
-
-  if (enableGst && gstRatePercent > 0) {
+  const gstPaise = useMemo(() => {
+    if (!enableGst || gstRatePercent <= 0) return 0;
     if (gstType === 'inclusive') {
-      gstPaise = Math.round(
+      return Math.round(
         subtotalPaise - subtotalPaise / (1 + gstRatePercent / 100)
       );
-      computedTotalPaise = subtotalPaise;
-    } else {
-      gstPaise = Math.round((subtotalPaise * gstRatePercent) / 100);
-      computedTotalPaise = subtotalPaise + gstPaise;
     }
-  }
+    return Math.round((subtotalPaise * gstRatePercent) / 100);
+  }, [enableGst, gstRatePercent, gstType, subtotalPaise]);
 
-  const effectiveTotalPaise =
+  const computedTotalPaise = useMemo(() => {
+    if (enableGst && gstRatePercent > 0 && gstType !== 'inclusive') {
+      return subtotalPaise + gstPaise;
+    }
+    return subtotalPaise;
+  }, [enableGst, gstRatePercent, gstType, subtotalPaise, gstPaise]);
+
+  const grandTotalPaise =
     customGrandTotalPaise !== null ? customGrandTotalPaise : computedTotalPaise;
 
-  const [isEditingTotal, setIsEditingTotal] = useState(false);
-  const [totalDraft, setTotalDraft] = useState(
-    String(Math.round(effectiveTotalPaise / 100))
-  );
-
   useEffect(() => {
-    if (!isEditingTotal) {
-      setTotalDraft(String(Math.round(effectiveTotalPaise / 100)));
+    if (!isPartialPayment) {
+      onChangePaidRupeesText(String(Math.round(grandTotalPaise / 100)));
     }
-  }, [effectiveTotalPaise, isEditingTotal]);
+  }, [isPartialPayment, grandTotalPaise, onChangePaidRupeesText]);
 
-  const liftFieldAboveKeyboard = (targetY: number, kbHeight: number) => {
-    const safeKb = kbHeight > 0 ? kbHeight : 310;
-    const desiredOffset = Math.max(0, targetY - safeKb + 110);
-    setTimeout(() => {
-      if (scrollRef.current && typeof scrollRef.current.scrollTo === 'function') {
-        scrollRef.current.scrollTo({
-          y: desiredOffset,
-          animated: true,
-        });
-      }
-    }, 60);
+  const paidPaise = useMemo(() => {
+    if (!isPartialPayment) return grandTotalPaise;
+    const num = parseFloat(paidRupeesText || '0');
+    if (Number.isNaN(num) || num <= 0) return 0;
+    return Math.min(grandTotalPaise, Math.round(num * 100));
+  }, [isPartialPayment, paidRupeesText, grandTotalPaise]);
+
+  const duePaise = Math.max(0, grandTotalPaise - paidPaise);
+
+  const openEditGrandTotal = () => {
+    setTotalDraftRupees(String(Math.round(grandTotalPaise / 100)));
+    setEditTotalModal(true);
   };
 
-  useEffect(() => {
-    const showEvent =
-      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent =
-      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      const h = e?.endCoordinates?.height || 0;
-      setKeyboardHeight(h);
-      liftFieldAboveKeyboard(lastFocusedY, h);
-    });
-
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-    });
-
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, [lastFocusedY]);
-
-  const applyTotalEdit = () => {
-    const cleaned = totalDraft.replace(/[^0-9.]/g, '');
-    const parsed = parseFloat(cleaned);
-    if (Number.isNaN(parsed) || parsed < 0) {
-      setTotalDraft(String(Math.round(computedTotalPaise / 100)));
-      onChangeCustomGrandTotalPaise(null);
-      setIsEditingTotal(false);
-      return;
+  const applyCustomGrandTotal = () => {
+    const parsed = parseFloat(totalDraftRupees);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      onChangeCustomGrandTotalPaise(Math.round(parsed * 100));
     }
-    const nextPaise = Math.round(parsed * 100);
-    onChangeCustomGrandTotalPaise(
-      nextPaise === computedTotalPaise ? null : nextPaise
-    );
-    setTotalDraft(String(Math.round(nextPaise / 100)));
-    setIsEditingTotal(false);
+    setEditTotalModal(false);
   };
 
   return (
-    <View style={{ flex: 1 }}>
-      <ScrollView
-        ref={scrollRef}
-        style={styles.container}
-        contentContainerStyle={[
-          styles.content,
-          {
-            paddingBottom:
-              keyboardHeight > 0 ? keyboardHeight + 150 : 130,
-          },
-        ]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
+    <View style={styles.container}>
+      <View style={styles.topRow}>
         <TouchableOpacity
           activeOpacity={0.75}
           onPress={onBackToCatalog}
-          style={styles.backLink}
+          style={[
+            styles.backBtn,
+            {
+              backgroundColor: tokens.cardBg,
+              borderColor: tokens.cardBorder,
+              borderWidth: tokens.hairlineWidth,
+            },
+          ]}
         >
-          <ArrowLeft size={16} color={tokens.accent} />
-          <Text style={[styles.backLinkText, { color: tokens.accent }]}>
-            {t('Add More Items', 'सामान और जोड़ें')}
+          <ArrowLeft size={17} color={tokens.textPrimary} />
+          <Text style={[styles.backText, { color: tokens.textPrimary }]}>
+            {t('Items', 'सामान')}
           </Text>
         </TouchableOpacity>
 
-        {/* Selected Items — Default Set Rate */}
-        <View style={styles.section}>
+        <Text style={[styles.heading, { color: tokens.textPrimary }]}>
+          {t('Review & Checkout', 'बिल समीक्षा व भुगतान')}
+        </Text>
+
+        <View style={{ width: 68 }} />
+      </View>
+
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <DashboardCard tokens={tokens} style={styles.sectionCard}>
           <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>
-            {t('Invoice Items', 'बिल के सामान')} ({cart.length})
+            {t('Selected Items', 'चयनित सामान')} ({cart.length})
           </Text>
 
-          {cart.map((item) => {
-            const lineTotalPaise = item.qty * item.sellPricePaise;
-            return (
-              <DashboardCard
-                key={item.productId}
-                tokens={tokens}
-                style={styles.itemCard}
+          {cart.length === 0 ? (
+            <View style={styles.emptyCart}>
+              <Text style={[styles.emptyText, { color: tokens.textMuted }]}>
+                {t('No items in cart.', 'कार्ट में कोई सामान नहीं है।')}
+              </Text>
+              <TouchableOpacity
+                onPress={onBackToCatalog}
+                style={[styles.browseBtn, { backgroundColor: tokens.accent }]}
               >
-                <View style={styles.itemHeader}>
+                <Text style={styles.browseBtnText}>
+                  {t('Browse Products', 'सामान चुनें')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            cart.map((item) => {
+              const lineTotal = item.qty * item.sellPricePaise;
+              return (
+                <View
+                  key={item.productId}
+                  style={[
+                    styles.cartRow,
+                    {
+                      borderBottomColor: tokens.cardBorder,
+                      borderBottomWidth: tokens.hairlineWidth,
+                    },
+                  ]}
+                >
                   <View style={{ flex: 1, gap: 2 }}>
                     <Text
                       numberOfLines={1}
@@ -218,676 +215,648 @@ export const CartReviewStep: React.FC<Props> = ({
                     >
                       {item.name}
                     </Text>
-                    <Text style={[styles.itemSub, { color: tokens.textMuted }]}>
-                      {formatRupees(item.sellPricePaise, true)} /{' '}
-                      {item.unit || 'pc'} • Stock: {item.availableStock}
+                    <Text style={[styles.itemRate, { color: tokens.textMuted }]}>
+                      {formatRupees(item.sellPricePaise, true)} / {item.unit}
                     </Text>
                   </View>
 
-                  <TouchableOpacity
-                    onPress={() => onRemoveItem(item.productId)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Trash2 size={16} color="#DC2626" />
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.itemFooter}>
-                  <View
-                    style={[
-                      styles.qtyControl,
-                      { backgroundColor: tokens.subtleBg },
-                    ]}
-                  >
+                  <View style={styles.qtyControl}>
                     <TouchableOpacity
                       onPress={() => onUpdateQty(item.productId, -1)}
-                      style={styles.qtyBox}
+                      style={[
+                        styles.qBtn,
+                        { backgroundColor: tokens.subtleBg },
+                      ]}
                     >
-                      <Minus size={13} color={tokens.textPrimary} />
+                      <Minus size={14} color={tokens.textPrimary} />
                     </TouchableOpacity>
-                    <Text style={[styles.qtyText, { color: tokens.textPrimary }]}>
+                    <Text style={[styles.qVal, { color: tokens.textPrimary }]}>
                       {item.qty}
                     </Text>
                     <TouchableOpacity
                       onPress={() => onUpdateQty(item.productId, 1)}
-                      disabled={item.qty >= item.availableStock}
                       style={[
-                        styles.qtyBox,
-                        item.qty >= item.availableStock && { opacity: 0.3 },
+                        styles.qBtn,
+                        { backgroundColor: tokens.subtleBg },
                       ]}
                     >
-                      <Plus size={13} color={tokens.textPrimary} />
+                      <Plus size={14} color={tokens.textPrimary} />
                     </TouchableOpacity>
                   </View>
 
                   <Text style={[styles.lineTotal, { color: tokens.textPrimary }]}>
-                    {formatRupees(lineTotalPaise, true)}
+                    {formatRupees(lineTotal, true)}
                   </Text>
+
+                  <TouchableOpacity
+                    onPress={() => onRemoveItem(item.productId)}
+                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  >
+                    <Trash2 size={16} color="#DC2626" />
+                  </TouchableOpacity>
                 </View>
-              </DashboardCard>
-            );
-          })}
-        </View>
+              );
+            })
+          )}
+        </DashboardCard>
 
-        {/* Customer Details — Name Required by default, Walk-in button toggles */}
-        <View
-          onLayout={(e) => {
-            const y = e.nativeEvent.layout.y;
-            setCustomerSectionY(y);
-          }}
-        >
-          <DashboardCard tokens={tokens} style={styles.formCard}>
-            <View style={styles.custHeaderRow}>
-              <Text style={[styles.cardTitle, { color: tokens.textPrimary }]}>
-                {t('Customer Details', 'ग्राहक विवरण')}
-              </Text>
+        <DashboardCard tokens={tokens} style={styles.sectionCard}>
+          <View style={styles.custHeader}>
+            <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>
+              {t('Customer Details', 'ग्राहक विवरण')}
+            </Text>
 
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={onToggleWalkIn}
-                style={[
-                  styles.walkInBtn,
-                  {
-                    backgroundColor: isWalkInCustomer
-                      ? tokens.accent
-                      : tokens.subtleBg,
-                    borderColor: isWalkInCustomer
-                      ? tokens.accent
-                      : tokens.cardBorder,
-                    borderWidth: tokens.hairlineWidth,
-                  },
-                ]}
-              >
-                <UserCheck
-                  size={14}
-                  color={isWalkInCustomer ? '#FFFFFF' : tokens.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.walkInText,
-                    {
-                      color: isWalkInCustomer
-                        ? '#FFFFFF'
-                        : tokens.textSecondary,
-                    },
-                  ]}
-                >
-                  {t('Walk-in Customer', 'दुकान ग्राहक')}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {!isWalkInCustomer ? (
-              <View style={styles.inputsRow}>
-                <TextInput
-                  value={customerName}
-                  onChangeText={onChangeCustomerName}
-                  onFocus={() => {
-                    setLastFocusedY(customerSectionY);
-                    liftFieldAboveKeyboard(customerSectionY, keyboardHeight);
-                  }}
-                  placeholder={t(
-                    'Customer Name * (Required)',
-                    'ग्राहक का नाम * (अनिवार्य)'
-                  )}
-                  placeholderTextColor={tokens.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: tokens.subtleBg,
-                      color: tokens.textPrimary,
-                      borderColor: !customerName.trim()
-                        ? tokens.cardBorder
-                        : tokens.accent,
-                      borderWidth: tokens.hairlineWidth,
-                    },
-                  ]}
-                />
-                <TextInput
-                  value={customerPhone}
-                  onChangeText={onChangeCustomerPhone}
-                  onFocus={() => {
-                    const y = customerSectionY + 56;
-                    setLastFocusedY(y);
-                    liftFieldAboveKeyboard(y, keyboardHeight);
-                  }}
-                  keyboardType="phone-pad"
-                  maxLength={10}
-                  placeholder={t(
-                    'Phone Number (optional, 10 digits)',
-                    'मोबाइल नंबर (वैकल्पिक, 10 अंक)'
-                  )}
-                  placeholderTextColor={tokens.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: tokens.subtleBg,
-                      color: tokens.textPrimary,
-                    },
-                  ]}
-                />
-              </View>
-            ) : (
-              <Text style={[styles.walkInHint, { color: tokens.textMuted }]}>
-                {t(
-                  'Walk-in Customer active: Billing without customer name or phone.',
-                  'Walk-in Customer चालू है: बिना नाम या नंबर के बिल बन जाएगा।'
-                )}
-              </Text>
-            )}
-          </DashboardCard>
-        </View>
-
-        {/* Payment & Warranty */}
-        <DashboardCard tokens={tokens} style={styles.formCard}>
-          <Text style={[styles.cardTitle, { color: tokens.textPrimary }]}>
-            {t('Payment Mode', 'भुगतान माध्यम')}
-          </Text>
-
-          <View style={styles.paymentGrid}>
             <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => onChangePaymentMode('UPI')}
+              onPress={onToggleWalkIn}
               style={[
-                styles.payChoice,
+                styles.walkInBtn,
                 {
-                  backgroundColor:
-                    paymentMode === 'UPI' ? tokens.accent : tokens.subtleBg,
+                  backgroundColor: isWalkInCustomer
+                    ? tokens.accent
+                    : tokens.subtleBg,
                 },
               ]}
             >
-              <Smartphone
-                size={16}
-                color={paymentMode === 'UPI' ? '#FFFFFF' : tokens.textPrimary}
+              <UserCheck
+                size={14}
+                color={isWalkInCustomer ? '#FFFFFF' : tokens.textSecondary}
               />
               <Text
                 style={[
-                  styles.payChoiceText,
+                  styles.walkInText,
                   {
-                    color: paymentMode === 'UPI' ? '#FFFFFF' : tokens.textPrimary,
+                    color: isWalkInCustomer
+                      ? '#FFFFFF'
+                      : tokens.textSecondary,
                   },
                 ]}
               >
-                UPI
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => onChangePaymentMode('Cash')}
-              style={[
-                styles.payChoice,
-                {
-                  backgroundColor:
-                    paymentMode === 'Cash' ? tokens.accent : tokens.subtleBg,
-                },
-              ]}
-            >
-              <Banknote
-                size={16}
-                color={paymentMode === 'Cash' ? '#FFFFFF' : tokens.textPrimary}
-              />
-              <Text
-                style={[
-                  styles.payChoiceText,
-                  {
-                    color: paymentMode === 'Cash' ? '#FFFFFF' : tokens.textPrimary,
-                  },
-                ]}
-              >
-                {t('Cash', 'कैश')}
+                {t('Walk-in Customer', 'दुकान ग्राहक')}
               </Text>
             </TouchableOpacity>
           </View>
 
-          <View style={{ gap: 8, marginTop: 4 }}>
-            <View style={styles.rowAlign}>
-              <ShieldCheck size={16} color={tokens.accent} />
-              <Text
+          {isWalkInCustomer ? (
+            <Text style={[styles.walkInNote, { color: tokens.textMuted }]}>
+              {t(
+                'Walk-in Customer active: Billing without customer name or phone.',
+                'दुकान ग्राहक सक्रिय: बिना नाम या फोन के बिल बनेगा।'
+              )}
+            </Text>
+          ) : (
+            <View style={styles.inputsStack}>
+              <TextInput
+                value={customerName}
+                onChangeText={onChangeCustomerName}
+                placeholder={t(
+                  'Customer Name * (Required)',
+                  'ग्राहक का नाम * (अनिवार्य)'
+                )}
+                placeholderTextColor={tokens.textMuted}
                 style={[
-                  styles.cardTitle,
-                  { color: tokens.textPrimary, marginBottom: 0 },
+                  styles.input,
+                  {
+                    backgroundColor: tokens.subtleBg,
+                    color: tokens.textPrimary,
+                    borderColor: tokens.cardBorder,
+                    borderWidth: tokens.hairlineWidth,
+                  },
                 ]}
-              >
-                {t('Warranty Duration', 'वारंटी अवधि')}
-              </Text>
-            </View>
+              />
 
-            <View style={styles.warrantyRow}>
-              {[0, 6, 12, 24].map((m) => {
-                const isSel = warrantyMonths === m;
-                return (
-                  <TouchableOpacity
-                    key={m}
-                    onPress={() => onChangeWarrantyMonths(m)}
+              <TextInput
+                value={customerPhone}
+                onChangeText={(txt) =>
+                  onChangeCustomerPhone(txt.replace(/[^0-9]/g, ''))
+                }
+                placeholder={t(
+                  'Mobile Number (Optional)',
+                  'मोबाइल नंबर (वैकल्पिक)'
+                )}
+                placeholderTextColor={tokens.textMuted}
+                keyboardType="phone-pad"
+                maxLength={10}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: tokens.subtleBg,
+                    color: tokens.textPrimary,
+                    borderColor: tokens.cardBorder,
+                    borderWidth: tokens.hairlineWidth,
+                  },
+                ]}
+              />
+            </View>
+          )}
+        </DashboardCard>
+
+        <DashboardCard tokens={tokens} style={styles.sectionCard}>
+          <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>
+            {t('Payment Mode', 'भुगतान माध्यम')}
+          </Text>
+
+          <View style={styles.modeRow}>
+            {(['UPI', 'Cash'] as PaymentMode[]).map((mode) => {
+              const active = paymentMode === mode;
+              const IconComp = mode === 'UPI' ? Smartphone : Banknote;
+              return (
+                <TouchableOpacity
+                  key={mode}
+                  onPress={() => onChangePaymentMode(mode)}
+                  style={[
+                    styles.modeBtn,
+                    {
+                      backgroundColor: active ? tokens.accent : tokens.subtleBg,
+                      borderColor: active ? tokens.accent : tokens.cardBorder,
+                      borderWidth: tokens.hairlineWidth,
+                    },
+                  ]}
+                >
+                  <IconComp
+                    size={17}
+                    color={active ? '#FFFFFF' : tokens.textSecondary}
+                  />
+                  <Text
                     style={[
-                      styles.warChip,
-                      {
-                        backgroundColor: isSel
-                          ? tokens.accent
-                          : tokens.subtleBg,
-                      },
+                      styles.modeText,
+                      { color: active ? '#FFFFFF' : tokens.textPrimary },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.warText,
-                        {
-                          color: isSel ? '#FFFFFF' : tokens.textSecondary,
-                          fontWeight: isSel ? '700' : '600',
-                        },
-                      ]}
-                    >
-                      {m === 0 ? t('None', 'कोई नहीं') : `${m} ${t('Mo', 'माह')}`}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                    {mode}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.partialToggleRow}>
+            <TouchableOpacity
+              onPress={() => setIsPartialPayment(false)}
+              style={[
+                styles.payTypeBtn,
+                {
+                  backgroundColor: !isPartialPayment
+                    ? tokens.accent
+                    : tokens.subtleBg,
+                  borderColor: !isPartialPayment
+                    ? tokens.accent
+                    : tokens.cardBorder,
+                  borderWidth: tokens.hairlineWidth,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.payTypeText,
+                  { color: !isPartialPayment ? '#FFFFFF' : tokens.textPrimary },
+                ]}
+              >
+                {t('Full Payment', 'पूरा भुगतान')}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                setIsPartialPayment(true);
+                if (!paidRupeesText) {
+                  onChangePaidRupeesText('0');
+                }
+              }}
+              style={[
+                styles.payTypeBtn,
+                {
+                  backgroundColor: isPartialPayment
+                    ? tokens.accent
+                    : tokens.subtleBg,
+                  borderColor: isPartialPayment
+                    ? tokens.accent
+                    : tokens.cardBorder,
+                  borderWidth: tokens.hairlineWidth,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.payTypeText,
+                  { color: isPartialPayment ? '#FFFFFF' : tokens.textPrimary },
+                ]}
+              >
+                {t('Partial Payment', 'आंशिक भुगतान')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {isPartialPayment && (
+            <View style={styles.partialBox}>
+              <Text style={[styles.partialLabel, { color: tokens.textSecondary }]}>
+                {t('Paid Now (₹)', 'अभी दिया गया भुगतान (₹)')}
+              </Text>
+              <TextInput
+                value={paidRupeesText}
+                onChangeText={(txt) =>
+                  onChangePaidRupeesText(txt.replace(/[^0-9.]/g, ''))
+                }
+                keyboardType="numeric"
+                placeholder="0"
+                placeholderTextColor={tokens.textMuted}
+                style={[
+                  styles.paidBox,
+                  {
+                    backgroundColor: tokens.subtleBg,
+                    color: tokens.textPrimary,
+                    borderColor: tokens.cardBorder,
+                    borderWidth: tokens.hairlineWidth,
+                  },
+                ]}
+              />
+              <View style={styles.dueRow}>
+                <Text style={[styles.dueKey, { color: tokens.textSecondary }]}>
+                  {t('Due / Balance', 'बकाया राशि')}
+                </Text>
+                <Text
+                  style={[
+                    styles.dueVal,
+                    { color: duePaise > 0 ? '#DC2626' : '#059669' },
+                  ]}
+                >
+                  {formatRupees(duePaise, true)}
+                </Text>
+              </View>
+            </View>
+          )}
+        </DashboardCard>
+
+        <DashboardCard tokens={tokens} style={styles.sectionCard}>
+          <View style={styles.custHeader}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Shield size={16} color={tokens.accent} />
+              <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>
+                {t('Warranty Period', 'वारंटी अवधि')}
+              </Text>
+            </View>
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.wRow}
+          >
+            {WARRANTY_OPTIONS.map((m) => {
+              const active = warrantyMonths === m;
+              return (
+                <TouchableOpacity
+                  key={m}
+                  onPress={() => onChangeWarrantyMonths(m)}
+                  style={[
+                    styles.wChip,
+                    {
+                      backgroundColor: active ? tokens.accent : tokens.subtleBg,
+                      borderColor: active ? tokens.accent : tokens.cardBorder,
+                      borderWidth: tokens.hairlineWidth,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.wText,
+                      { color: active ? '#FFFFFF' : tokens.textSecondary },
+                    ]}
+                  >
+                    {m === 0
+                      ? t('No Warranty', 'कोई वारंटी नहीं')
+                      : `${m} ${t('Months', 'महीने')}`}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </DashboardCard>
+
+        <DashboardCard tokens={tokens} style={styles.sectionCard}>
+          <View style={styles.sumRow}>
+            <Text style={[styles.sumLabel, { color: tokens.textSecondary }]}>
+              {t('Subtotal', 'उप-योग')}
+            </Text>
+            <Text style={[styles.sumVal, { color: tokens.textPrimary }]}>
+              {formatRupees(subtotalPaise, true)}
+            </Text>
+          </View>
+
+          {enableGst && gstRatePercent > 0 && (
+            <View style={styles.sumRow}>
+              <Text style={[styles.sumLabel, { color: tokens.textSecondary }]}>
+                GST ({gstRatePercent}% {gstType})
+              </Text>
+              <Text style={[styles.sumVal, { color: tokens.textPrimary }]}>
+                {formatRupees(gstPaise, true)}
+              </Text>
+            </View>
+          )}
+
+          <View
+            style={[
+              styles.divider,
+              { backgroundColor: tokens.cardBorder },
+            ]}
+          />
+
+          <View style={styles.sumRow}>
+            <Text style={[styles.grandLabel, { color: tokens.textPrimary }]}>
+              {t('Grand Total', 'कुल योग')}
+            </Text>
+            <View style={styles.grandRight}>
+              <Text style={[styles.grandVal, { color: tokens.accent }]}>
+                {formatRupees(grandTotalPaise, true)}
+              </Text>
+              <TouchableOpacity
+                onPress={openEditGrandTotal}
+                style={[
+                  styles.editTotalBtn,
+                  { backgroundColor: tokens.subtleBg },
+                ]}
+              >
+                <Edit3 size={13} color={tokens.textPrimary} />
+                <Text
+                  style={[styles.editTotalText, { color: tokens.textPrimary }]}
+                >
+                  {t('Edit', 'बदलें')}
+                </Text>
+              </TouchableOpacity>
             </View>
           </View>
         </DashboardCard>
 
-        {/* Bill Breakdown + Clean Editable Total Box */}
-        <View
-          onLayout={(e) => {
-            setTotalSectionY(e.nativeEvent.layout.y);
-          }}
-        >
-          <DashboardCard tokens={tokens} style={styles.formCard}>
-            <Text style={[styles.cardTitle, { color: tokens.textPrimary }]}>
-              {t('Bill Breakdown', 'बिल गणना')}
-            </Text>
-
-            <View style={styles.calcRow}>
-              <Text style={[styles.calcLabel, { color: tokens.textSecondary }]}>
-                {t('Subtotal', 'सामान कुल')}
-              </Text>
-              <Text style={[styles.calcVal, { color: tokens.textPrimary }]}>
-                {formatRupees(subtotalPaise, true)}
-              </Text>
-            </View>
-
-            {enableGst && gstRatePercent > 0 && (
-              <View style={styles.calcRow}>
-                <Text style={[styles.calcLabel, { color: tokens.textSecondary }]}>
-                  GST ({gstRatePercent}%){' '}
-                  {gstType === 'inclusive'
-                    ? `(${t('Included', 'शामिल')})`
-                    : ''}
-                </Text>
-                <Text style={[styles.calcVal, { color: tokens.textPrimary }]}>
-                  {formatRupees(gstPaise, true)}
-                </Text>
-              </View>
-            )}
-
-            <View
-              style={[
-                styles.calcDivider,
-                { backgroundColor: tokens.cardBorder },
-              ]}
-            />
-
-            <View style={styles.mainTotalRow}>
-              <View style={{ gap: 3 }}>
-                <Text style={[styles.grandLabel, { color: tokens.textPrimary }]}>
-                  {t('Grand Total', 'कुल देय राशि')}
-                </Text>
-                {customGrandTotalPaise !== null && (
-                  <TouchableOpacity
-                    onPress={() => {
-                      onChangeCustomGrandTotalPaise(null);
-                      setIsEditingTotal(false);
-                    }}
-                  >
-                    <Text style={[styles.resetLink, { color: tokens.accent }]}>
-                      {t('Reset auto total', 'ऑटो कुल पर रीसेट')}
-                    </Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-
-              {isEditingTotal ? (
-                <View style={styles.totalEditBox}>
-                  <Text
-                    style={[
-                      styles.rupeePrefix,
-                      { color: tokens.textSecondary },
-                    ]}
-                  >
-                    ₹
-                  </Text>
-                  <TextInput
-                    value={totalDraft}
-                    onChangeText={(txt) =>
-                      setTotalDraft(txt.replace(/[^0-9.]/g, ''))
-                    }
-                    onFocus={() => {
-                      setLastFocusedY(totalSectionY);
-                      liftFieldAboveKeyboard(totalSectionY, keyboardHeight);
-                    }}
-                    onBlur={applyTotalEdit}
-                    onSubmitEditing={applyTotalEdit}
-                    keyboardType="numeric"
-                    autoFocus
-                    style={[
-                      styles.totalInput,
-                      {
-                        backgroundColor: tokens.subtleBg,
-                        color: tokens.textPrimary,
-                        borderColor: tokens.accent,
-                        borderWidth: 1.5,
-                      },
-                    ]}
-                  />
-                  <TouchableOpacity
-                    onPress={applyTotalEdit}
-                    style={[styles.donePill, { backgroundColor: tokens.accent }]}
-                  >
-                    <Text style={styles.donePillText}>{t('Save', 'सेव')}</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.totalDisplayRight}>
-                  <Text style={[styles.grandVal, { color: tokens.accent }]}>
-                    {formatRupees(effectiveTotalPaise, true)}
-                  </Text>
-                  <TouchableOpacity
-                    activeOpacity={0.75}
-                    onPress={() => {
-                      setTotalDraft(
-                        String(Math.round(effectiveTotalPaise / 100))
-                      );
-                      setIsEditingTotal(true);
-                      setLastFocusedY(totalSectionY);
-                      liftFieldAboveKeyboard(totalSectionY, keyboardHeight);
-                    }}
-                    style={[
-                      styles.editTotalBtn,
-                      {
-                        backgroundColor: tokens.subtleBg,
-                        borderColor: tokens.cardBorder,
-                        borderWidth: tokens.hairlineWidth,
-                      },
-                    ]}
-                  >
-                    <Edit3 size={13} color={tokens.textPrimary} />
-                    <Text
-                      style={[styles.editBtnLabel, { color: tokens.textPrimary }]}
-                    >
-                      {t('Edit', 'बदलें')}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          </DashboardCard>
-        </View>
-
         <TouchableOpacity
           activeOpacity={0.85}
-          disabled={isSaving || cart.length === 0}
+          disabled={cart.length === 0 || isSaving}
           onPress={onGenerateBill}
           style={[
             styles.generateBtn,
             { backgroundColor: tokens.accent },
-            (isSaving || cart.length === 0) && { opacity: 0.6 },
+            (cart.length === 0 || isSaving) && { opacity: 0.5 },
           ]}
         >
-          <FileCheck2 size={18} color="#FFFFFF" />
-          <Text style={styles.generateBtnText}>
+          <ReceiptText size={19} color="#FFFFFF" />
+          <Text style={styles.generateText}>
             {isSaving
               ? t('Generating Bill...', 'बिल बन रहा है...')
-              : t('Generate Invoice', 'बिल जारी करें')}
+              : t('Generate Invoice', 'बिल बनाएं')}
           </Text>
         </TouchableOpacity>
       </ScrollView>
+
+      <Modal
+        visible={editTotalModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditTotalModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <DashboardCard tokens={tokens} style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: tokens.textPrimary }]}>
+                {t('Edit Grand Total (₹)', 'कुल राशि बदलें (₹)')}
+              </Text>
+              <TouchableOpacity onPress={() => setEditTotalModal(false)}>
+                <X size={18} color={tokens.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <TextInput
+              value={totalDraftRupees}
+              onChangeText={(txt) =>
+                setTotalDraftRupees(txt.replace(/[^0-9.]/g, ''))
+              }
+              keyboardType="numeric"
+              autoFocus
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: tokens.subtleBg,
+                  color: tokens.textPrimary,
+                },
+              ]}
+            />
+
+            <View style={styles.modalActions}>
+              {customGrandTotalPaise !== null && (
+                <TouchableOpacity
+                  onPress={() => {
+                    onChangeCustomGrandTotalPaise(null);
+                    setEditTotalModal(false);
+                  }}
+                  style={[
+                    styles.modalBtn,
+                    { backgroundColor: tokens.subtleBg },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: tokens.textSecondary,
+                      fontWeight: '700',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    {t('Reset', 'रीसेट')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                onPress={applyCustomGrandTotal}
+                style={[styles.modalBtn, { backgroundColor: tokens.accent }]}
+              >
+                <Check size={15} color="#FFFFFF" />
+                <Text
+                  style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}
+                >
+                  {t('Apply', 'लागू करें')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </DashboardCard>
+        </View>
+      </Modal>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: {
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
+  backText: { fontSize: 12.5, fontWeight: '700' },
+  heading: { fontSize: 16.5, fontWeight: '800' },
+  scrollContent: {
     paddingHorizontal: 18,
     paddingTop: 4,
+    paddingBottom: 130,
     gap: 14,
   },
-  backLink: {
+  sectionCard: { padding: 14, gap: 10 },
+  sectionTitle: { fontSize: 14.5, fontWeight: '800' },
+  emptyCart: { alignItems: 'center', paddingVertical: 16, gap: 10 },
+  emptyText: { fontSize: 13 },
+  browseBtn: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12 },
+  browseBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '700' },
+  cartRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
-    alignSelf: 'flex-start',
-  },
-  backLinkText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  section: {
     gap: 8,
+    paddingVertical: 8,
   },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  itemCard: {
-    padding: 12,
-    gap: 8,
-  },
-  itemHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  itemName: {
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  itemSub: {
-    fontSize: 11.5,
-  },
-  itemFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  qtyControl: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-    gap: 4,
-    padding: 2,
-  },
-  qtyBox: {
-    width: 28,
-    height: 28,
+  itemName: { fontSize: 13.5, fontWeight: '700' },
+  itemRate: { fontSize: 11.5 },
+  qtyControl: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  qBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  qtyText: {
-    fontSize: 13,
-    fontWeight: '800',
-    minWidth: 20,
-    textAlign: 'center',
-  },
+  qVal: { fontSize: 13, fontWeight: '800', minWidth: 18, textAlign: 'center' },
   lineTotal: {
-    fontSize: 14.5,
+    fontSize: 13.5,
     fontWeight: '800',
+    minWidth: 62,
+    textAlign: 'right',
   },
-  formCard: {
-    padding: 14,
-    gap: 10,
-  },
-  custHeaderRow: {
+  custHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-  },
-  cardTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
   },
   walkInBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 10,
-  },
-  walkInText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  walkInHint: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  inputsRow: {
-    gap: 8,
-  },
-  input: {
-    height: 46,
     borderRadius: 12,
-    paddingHorizontal: 12,
-    fontSize: 13.5,
   },
-  paymentGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  payChoice: {
+  walkInText: { fontSize: 11.5, fontWeight: '700' },
+  walkInNote: { fontSize: 12, lineHeight: 17 },
+  inputsStack: { gap: 10 },
+  input: { height: 44, borderRadius: 12, paddingHorizontal: 12, fontSize: 13.5 },
+  modeRow: { flexDirection: 'row', gap: 10 },
+  modeBtn: {
     flex: 1,
     height: 44,
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 7,
   },
-  payChoiceText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  rowAlign: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  warrantyRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  warChip: {
+  modeText: { fontSize: 13.5, fontWeight: '700' },
+  partialToggleRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  payTypeBtn: {
     flex: 1,
-    height: 36,
-    borderRadius: 10,
+    height: 38,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  warText: {
-    fontSize: 11.5,
+  payTypeText: { fontSize: 12, fontWeight: '700' },
+  partialBox: { gap: 8, marginTop: 2 },
+  partialLabel: { fontSize: 12, fontWeight: '700' },
+  paidBox: {
+    height: 42,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    fontSize: 13.5,
+    fontWeight: '700',
   },
-  calcRow: {
+  dueRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 2,
+  },
+  dueKey: { fontSize: 12.5, fontWeight: '700' },
+  dueVal: { fontSize: 14, fontWeight: '800' },
+  wRow: { gap: 8, paddingRight: 6 },
+  wChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wText: { fontSize: 11.5, fontWeight: '700' },
+  sumRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  calcLabel: {
-    fontSize: 12.5,
-    fontWeight: '500',
-  },
-  calcVal: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  calcDivider: {
-    height: 1,
-    marginVertical: 4,
-  },
-  mainTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 44,
-  },
-  grandLabel: {
-    fontSize: 14.5,
-    fontWeight: '800',
-  },
-  resetLink: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  totalDisplayRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  grandVal: {
-    fontSize: 19,
-    fontWeight: '800',
-  },
+  sumLabel: { fontSize: 13 },
+  sumVal: { fontSize: 13.5, fontWeight: '700' },
+  divider: { height: 1, marginVertical: 2 },
+  grandLabel: { fontSize: 15, fontWeight: '800' },
+  grandRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  grandVal: { fontSize: 17, fontWeight: '800' },
   editTotalBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    height: 34,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
   },
-  editBtnLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  totalEditBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  rupeePrefix: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  totalInput: {
-    width: 108,
-    height: 40,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    fontSize: 14.5,
-    fontWeight: '800',
-    textAlign: 'right',
-  },
-  donePill: {
-    height: 40,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  donePillText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
+  editTotalText: { fontSize: 11.5, fontWeight: '700' },
   generateBtn: {
-    height: 50,
+    height: 52,
     borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    marginTop: 6,
+    marginTop: 4,
   },
-  generateBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
+  generateText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: { padding: 16, gap: 12 },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  modalTitle: { fontSize: 15.5, fontWeight: '800' },
+  modalInput: {
+    height: 46,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  modalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 11,
   },
 });

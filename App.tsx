@@ -8,58 +8,25 @@ import { RepairProvider } from './src/context/RepairContext';
 import { ReviewProvider } from './src/context/ReviewContext';
 import { InventoryProvider } from './src/context/InventoryContext';
 
-import { HomePage } from './src/customer/HomePage';
-import { RequestPage } from './src/customer/RequestPage';
-import { StatusPage } from './src/customer/StatusPage';
-import { ProductsPage } from './src/customer/ProductsPage';
-import { CategoriesPage } from './src/customer/CategoriesPage';
-import { InfoPage } from './src/customer/InfoPage';
-import { CustomerDock } from './src/components/CustomerDock';
+import { CustomerShowcase } from './src/customer/CustomerShowcase';
 
 import { OwnerAuthPage } from './src/owner/OwnerAuthPage';
 import { DesktopBillingPage } from './src/owner/DesktopBillingPage';
 import { MobileOwnerShell } from './src/mobileOwner/MobileOwnerShell';
 
 const MainApp = () => {
-  const {
-    theme,
-    colors,
-    route,
-    customerMode,
-    repairTab,
-    storeTab,
-    isShopOpen,
-  } = useTheme();
+  const themeCtx = useTheme() as any;
+  const { theme, colors, route, isShopOpen } = themeCtx;
   const { width } = useWindowDimensions();
   const isDesktopOwner = width >= 900;
 
-  const renderCustomerScreen = () => {
-    if (customerMode === 'repair') {
-      switch (repairTab) {
-        case 'home':
-          return <HomePage />;
-        case 'request':
-          return <RequestPage />;
-        case 'status':
-          return <StatusPage />;
-        case 'info':
-          return <InfoPage />;
-        default:
-          return <HomePage />;
-      }
-    }
-
-    switch (storeTab) {
-      case 'home':
-        return <HomePage />;
-      case 'products':
-        return <ProductsPage />;
-      case 'categories':
-        return <CategoriesPage />;
-      case 'info':
-        return <InfoPage />;
-      default:
-        return <HomePage />;
+  const handleOpenOwner = () => {
+    if (typeof themeCtx?.setRoute === 'function') {
+      themeCtx.setRoute('owner_login');
+    } else if (typeof themeCtx?.navigate === 'function') {
+      themeCtx.navigate('owner_login');
+    } else if (typeof themeCtx?.setActiveRoute === 'function') {
+      themeCtx.setActiveRoute('owner_login');
     }
   };
 
@@ -82,10 +49,7 @@ const MainApp = () => {
       )}
 
       {route === 'customer' && (
-        <>
-          {renderCustomerScreen()}
-          <CustomerDock />
-        </>
+        <CustomerShowcase onOpenOwner={handleOpenOwner} />
       )}
 
       {route === 'owner_login' && <OwnerAuthPage />}

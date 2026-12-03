@@ -42,34 +42,38 @@ export const FloatingGlassDock: React.FC<Props> = ({
   ];
 
   const isLightSurface = tokens.canvasBg.toUpperCase() === '#F8FAFC';
-  const glassSurfaceBg = isLightSurface
-    ? 'rgba(255, 255, 255, 0.64)'
-    : withAlpha(tokens.cardBg, 0.66);
+  const glassBg = isLightSurface
+    ? 'rgba(255, 255, 255, 0.52)'
+    : withAlpha(tokens.cardBg, 0.56);
 
-  const webGlassStyle: ViewStyle =
+  const bottomOffset = Math.max(insets.bottom, 10);
+
+ const webWrapStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
-          backdropFilter: 'blur(18px) saturate(170%)',
-          WebkitBackdropFilter: 'blur(18px) saturate(170%)',
+          position: 'fixed',
+          left: 18,
+          right: 18,
+          bottom: bottomOffset,
+        } as unknown as ViewStyle)
+      : { bottom: bottomOffset };
+
+  const webDockStyle: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          backdropFilter: 'blur(22px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(180%)',
         } as ViewStyle)
       : {};
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        styles.wrap,
-        {
-          bottom: Math.max(insets.bottom, 10),
-        },
-      ]}
-    >
+    <View pointerEvents="box-none" style={[styles.wrap, webWrapStyle]}>
       <View
         style={[
           styles.dock,
-          webGlassStyle,
+          webDockStyle,
           {
-            backgroundColor: glassSurfaceBg,
+            backgroundColor: glassBg,
             borderColor: tokens.dockBorder,
             borderWidth: tokens.hairlineWidth,
           },
@@ -77,7 +81,7 @@ export const FloatingGlassDock: React.FC<Props> = ({
       >
         {Platform.OS === 'ios' && (
           <BlurView
-            intensity={28}
+            intensity={32}
             tint={isLightSurface ? 'light' : 'dark'}
             pointerEvents="none"
             style={StyleSheet.absoluteFill}
