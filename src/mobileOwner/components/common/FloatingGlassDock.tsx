@@ -43,28 +43,31 @@ export const FloatingGlassDock: React.FC<Props> = ({
 
   const isLightSurface = tokens.canvasBg.toUpperCase() === '#F8FAFC';
   const glassBg = isLightSurface
-    ? 'rgba(255, 255, 255, 0.52)'
-    : withAlpha(tokens.cardBg, 0.56);
+    ? 'rgba(255, 255, 255, 0.66)'
+    : withAlpha(tokens.cardBg, 0.64);
 
   const bottomOffset = Math.max(insets.bottom, 10);
 
- const webWrapStyle: ViewStyle =
+  const webWrapStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
           position: 'fixed',
-          left: 18,
-          right: 18,
+          left: 16,
+          right: 16,
           bottom: bottomOffset,
+          zIndex: 60,
         } as unknown as ViewStyle)
       : { bottom: bottomOffset };
 
   const webDockStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
+          backgroundColor: glassBg,
           backdropFilter: 'blur(22px) saturate(180%)',
           WebkitBackdropFilter: 'blur(22px) saturate(180%)',
-        } as ViewStyle)
-      : {};
+          boxShadow: '0 10px 28px -6px rgba(15, 23, 42, 0.14)',
+        } as unknown as ViewStyle)
+      : { backgroundColor: glassBg };
 
   return (
     <View pointerEvents="box-none" style={[styles.wrap, webWrapStyle]}>
@@ -73,7 +76,6 @@ export const FloatingGlassDock: React.FC<Props> = ({
           styles.dock,
           webDockStyle,
           {
-            backgroundColor: glassBg,
             borderColor: tokens.dockBorder,
             borderWidth: tokens.hairlineWidth,
           },
@@ -104,7 +106,10 @@ export const FloatingGlassDock: React.FC<Props> = ({
                 },
               ]}
             >
-              <Icon size={19} color={active ? '#FFFFFF' : tokens.textSecondary} />
+              <Icon
+                size={19}
+                color={active ? '#FFFFFF' : tokens.textSecondary}
+              />
               <Text
                 numberOfLines={1}
                 style={[

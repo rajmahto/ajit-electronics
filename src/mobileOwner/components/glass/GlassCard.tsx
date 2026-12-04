@@ -25,8 +25,8 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   const webBackdrop: ViewStyle =
     Platform.OS === 'web'
       ? ({
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
+          backdropFilter: 'blur(16px) saturate(150%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(150%)',
         } as ViewStyle)
       : {};
 

@@ -19,6 +19,10 @@ import {
   Layers,
   Check,
   X,
+  MapPin,
+  Phone,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react-native';
 import { useLanguage } from '../../context/LanguageContext';
 import { useInventory } from '../../context/InventoryContext';
@@ -40,7 +44,23 @@ export interface CustomersPalette {
   purple: string;
 }
 
-type TimeRangeFilter = 'all' | 'today' | 'week' | 'month' | 'year' | 'custom_date';
+type TimeRangeFilter =
+  | 'all'
+  | 'today'
+  | 'week'
+  | 'month'
+  | 'year'
+  | 'custom_date';
+
+type PaymentPlanFilter = 'all' | 'full' | 'partial';
+
+interface PaymentHistoryLog {
+  id: string;
+  date: string;
+  amountPaise: number;
+  mode: string;
+  note: string;
+}
 
 interface PurchaseLookupRow {
   id: string;
@@ -56,9 +76,11 @@ interface PurchaseLookupRow {
   totalPaise: number;
   paidPaise: number;
   duePaise: number;
+  isPartialRecord: boolean;
   paymentMode: string;
   dateStr: string;
   dateObj: Date | null;
+  paymentHistory: PaymentHistoryLog[];
   rawBill: any;
 }
 
@@ -96,13 +118,29 @@ const cleanPhone = (raw: any): string => {
 
 const normalizeCategoryKey = (raw: any): string => {
   const s = String(raw || '').trim().toLowerCase();
-  if (s.includes('wir') || s.includes('switch') || s.includes('mcb') || s.includes('socket')) {
+  if (
+    s.includes('wir') ||
+    s.includes('switch') ||
+    s.includes('mcb') ||
+    s.includes('socket')
+  ) {
     return 'wiring';
   }
-  if (s.includes('light') || s.includes('led') || s.includes('bulb') || s.includes('panel')) {
+  if (
+    s.includes('light') ||
+    s.includes('led') ||
+    s.includes('bulb') ||
+    s.includes('panel')
+  ) {
     return 'lighting';
   }
-  if (s.includes('app') || s.includes('fan') || s.includes('geyser') || s.includes('cooler') || s.includes('iron')) {
+  if (
+    s.includes('app') ||
+    s.includes('fan') ||
+    s.includes('geyser') ||
+    s.includes('cooler') ||
+    s.includes('iron')
+  ) {
     return 'appliances';
   }
   return 'other';
@@ -112,7 +150,9 @@ const categoryLabelFromKey = (key: string, fallbackRaw?: string): string => {
   if (key === 'wiring') return 'Wiring & Accessories';
   if (key === 'lighting') return 'Lighting Items';
   if (key === 'appliances') return 'Electrical Appliances';
-  return fallbackRaw && fallbackRaw.trim() ? fallbackRaw.trim() : 'Other Electrical Items';
+  return fallbackRaw && fallbackRaw.trim()
+    ? fallbackRaw.trim()
+    : 'Other Electrical Items';
 };
 
 const buildReceiptText = (row: PurchaseLookupRow): string => {
@@ -120,13 +160,21 @@ const buildReceiptText = (row: PurchaseLookupRow): string => {
     `*AJIT ENTERPRISES*`,
     `Bill ID: ${row.billId}`,
     `Date: ${row.dateStr || '-'}`,
-    `Customer: ${row.customerName || 'Walk-in'}${row.customerPhone ? ` (${row.customerPhone})` : ''}`,
+    `Customer: ${row.customerName || 'Walk-in'}${
+      row.customerPhone ? ` (${row.customerPhone})` : ''
+    }`,
+    row.customerAddress ? `Address: ${row.customerAddress}` : '',
+    `Payment Type: ${row.isPartialRecord ? 'Partial Payment' : 'Full Payment'}`,
     `Item: ${row.productName} (${row.categoryLabel})`,
     `Qty: ${row.qty} ${row.unit}`,
     `Total: ${formatInr(row.totalPaise)}`,
-    `Paid: ${formatInr(row.paidPaise)}${row.duePaise > 0 ? ` | Due: ${formatInr(row.duePaise)}` : ' | Paid in Full'}`,
+    `Paid: ${formatInr(row.paidPaise)}${
+      row.duePaise > 0
+        ? ` | Due: ${formatInr(row.duePaise)}`
+        : ' | Paid in Full'
+    }`,
   ];
-  return lines.join('\n');
+  return lines.filter(Boolean).join('\n');
 };
 
 export const DesktopCustomersView: React.FC<{
@@ -134,17 +182,27 @@ export const DesktopCustomersView: React.FC<{
 }> = ({ palette }) => {
   const { t } = useLanguage();
   const invCtx = (typeof useInventory === 'function' ? useInventory() : {}) as any;
-  const { bills, items, customers, printBillReceipt, shareBillWhatsapp } = invCtx || {};
+  const { bills, items, customers, printBillReceipt, shareBillWhatsapp } =
+    invCtx || {};
 
   const safeBills: any[] = Array.isArray(bills) ? bills : [];
   const safeItems: any[] = Array.isArray(items) ? items : [];
   const safeCustomers: any[] = Array.isArray(customers) ? customers : [];
 
+  const todayIso = useMemo(() => toIsoDay(new Date()), []);
   const [searchQuery, setSearchQuery] = useState('');
+  const [planFilter, setPlanFilter] = useState<PaymentPlanFilter>('all');
   const [timeRange, setTimeRange] = useState<TimeRangeFilter>('all');
   const [specificDate, setSpecificDate] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [statusNotice, setStatusNotice] = useState('');
+
+  const [extraPaymentsByRow, setExtraPaymentsByRow] = useState<
+    Record<string, PaymentHistoryLog[]>
+  >({});
+  const [settleRowId, setSettleRowId] = useState<string | null>(null);
+  const [settleAmountRs, setSettleAmountRs] = useState('');
+  const [settleMode, setSettleMode] = useState<'UPI' | 'Cash'>('UPI');
 
   useEffect(() => {
     if (!statusNotice) return;
@@ -152,7 +210,6 @@ export const DesktopCustomersView: React.FC<{
     return () => clearTimeout(timer);
   }, [statusNotice]);
 
-  // Lookup maps from products & customers
   const itemMetaMap = useMemo(() => {
     const byId: Record<string, any> = {};
     const byName: Record<string, any> = {};
@@ -174,7 +231,6 @@ export const DesktopCustomersView: React.FC<{
     return { byId, byPhone };
   }, [safeCustomers]);
 
-  // Normalize all purchase/bill entries
   const purchaseRows = useMemo((): PurchaseLookupRow[] => {
     const list: PurchaseLookupRow[] = [];
 
@@ -184,9 +240,11 @@ export const DesktopCustomersView: React.FC<{
       const st = String(b.status || '').toLowerCase();
       if (st === 'cancelled' || st === 'refunded') continue;
 
+      const rowId = String(b.id || `bill-${i + 1}`);
       const linkedProd =
         (b.productId && itemMetaMap.byId[String(b.productId)]) ||
-        (b.productName && itemMetaMap.byName[String(b.productName).trim().toLowerCase()]) ||
+        (b.productName &&
+          itemMetaMap.byName[String(b.productName).trim().toLowerCase()]) ||
         null;
 
       const phoneDigits = cleanPhone(b.customerPhone || b.phone);
@@ -206,17 +264,57 @@ export const DesktopCustomersView: React.FC<{
         linkedProd?.customCategory || b.category
       );
 
-      const dt = parseDateSafe(b.billDate || b.createdAt || b.date);
-      const dateStr = dt ? toIsoDay(dt) : String(b.billDate || b.date || '').slice(0, 10);
+      const dt = parseDateSafe(
+        b.billDate || b.purchasedDateLabel || b.createdAt || b.date
+      );
+      const dateStr = dt
+        ? toIsoDay(dt)
+        : String(b.billDate || b.purchasedDateLabel || b.date || '').slice(0, 10);
 
       const totalPaise = Math.max(0, Number(b.totalPaise || 0));
-      const paidPaise = Math.max(
+      const basePaidPaise = Math.max(
         0,
         Number(b.paidPaise !== undefined ? b.paidPaise : totalPaise)
       );
+
+      const addedLogs = extraPaymentsByRow[rowId] || [];
+      const addedPaidPaise = addedLogs.reduce(
+        (sum, entry) => sum + Math.max(0, entry.amountPaise),
+        0
+      );
+
+      const paidPaise = Math.min(totalPaise, basePaidPaise + addedPaidPaise);
       const duePaise = Math.max(0, totalPaise - paidPaise);
 
-      const billIdStr = String(b.billNo || b.invoiceNo || b.id || `BILL-${i + 1}`);
+      const isPartialRecord =
+        String(b.paymentType || '').toLowerCase() === 'partial' ||
+        basePaidPaise < totalPaise ||
+        addedLogs.length > 0;
+
+      const initialLogs: PaymentHistoryLog[] = [];
+      if (basePaidPaise > 0) {
+        initialLogs.push({
+          id: `init-${rowId}`,
+          date: dateStr || todayIso,
+          amountPaise: basePaidPaise,
+          mode: String(b.paymentMode || 'UPI'),
+          note: isPartialRecord
+            ? t('Initial partial payment', 'शुरुआती आंशिक भुगतान')
+            : t('Full bill payment', 'पूरा बिल भुगतान'),
+        });
+      } else {
+        initialLogs.push({
+          id: `init-zero-${rowId}`,
+          date: dateStr || todayIso,
+          amountPaise: 0,
+          mode: String(b.paymentMode || 'UPI'),
+          note: t('₹0 paid (partial/due)', '₹0 जमा (बकाया)'),
+        });
+      }
+
+      const billIdStr = String(
+        b.billNo || b.invoiceNo || b.id || `BILL-${i + 1}`
+      );
       const custNameStr = String(
         b.customerName || linkedCust?.name || t('Walk-in Customer', 'ग्राहक')
       ).trim();
@@ -226,7 +324,7 @@ export const DesktopCustomersView: React.FC<{
       ).trim();
 
       list.push({
-        id: String(b.id || `${billIdStr}-${i}`),
+        id: rowId,
         billId: billIdStr,
         customerName: custNameStr,
         customerPhone: custPhoneStr,
@@ -241,24 +339,40 @@ export const DesktopCustomersView: React.FC<{
         totalPaise,
         paidPaise,
         duePaise,
+        isPartialRecord,
         paymentMode: String(b.paymentMode || 'UPI'),
         dateStr,
         dateObj: dt,
-        rawBill: b,
+        paymentHistory: [...addedLogs, ...initialLogs],
+        rawBill: {
+          ...b,
+          paidPaise,
+          duePaise,
+        },
       });
     }
 
     return list.sort((a, b) => b.dateStr.localeCompare(a.dateStr));
-  }, [safeBills, itemMetaMap, customerMetaMap, t]);
+  }, [
+    safeBills,
+    itemMetaMap,
+    customerMetaMap,
+    extraPaymentsByRow,
+    todayIso,
+    t,
+  ]);
 
   const now = useMemo(() => new Date(), []);
 
-  // Apply Search (Bill ID, Customer Name, Phone, Item) + Time Range + Category
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
 
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    );
     const startOfWeek = new Date(
       now.getFullYear(),
       now.getMonth(),
@@ -268,6 +382,9 @@ export const DesktopCustomersView: React.FC<{
     const startOfYear = new Date(now.getFullYear(), 0, 1);
 
     return purchaseRows.filter((row) => {
+      if (planFilter === 'partial' && !row.isPartialRecord) return false;
+      if (planFilter === 'full' && row.isPartialRecord) return false;
+
       if (categoryFilter !== 'all' && row.categoryKey !== categoryFilter) {
         return false;
       }
@@ -287,34 +404,98 @@ export const DesktopCustomersView: React.FC<{
       if (q) {
         const billMatch = row.billId.toLowerCase().includes(q);
         const nameMatch = row.customerName.toLowerCase().includes(q);
+        const addrMatch = row.customerAddress.toLowerCase().includes(q);
         const itemMatch = row.productName.toLowerCase().includes(q);
         const phoneMatch =
           row.customerPhone.includes(q) ||
           (qDigits.length > 0 && row.customerPhone.includes(qDigits));
-        if (!billMatch && !nameMatch && !itemMatch && !phoneMatch) {
+        if (!billMatch && !nameMatch && !addrMatch && !itemMatch && !phoneMatch) {
           return false;
         }
       }
 
       return true;
     });
-  }, [purchaseRows, categoryFilter, timeRange, specificDate, searchQuery, now]);
+  }, [
+    purchaseRows,
+    planFilter,
+    categoryFilter,
+    timeRange,
+    specificDate,
+    searchQuery,
+    now,
+  ]);
+
+  const breakdownByPlan = useMemo(() => {
+    const fullRows = purchaseRows.filter((r) => !r.isPartialRecord);
+    const partialRows = purchaseRows.filter((r) => r.isPartialRecord);
+    return {
+      allCount: purchaseRows.length,
+      fullCount: fullRows.length,
+      fullPaidPaise: fullRows.reduce((s, r) => s + r.paidPaise, 0),
+      partialCount: partialRows.length,
+      partialDuePaise: partialRows.reduce((s, r) => s + r.duePaise, 0),
+    };
+  }, [purchaseRows]);
 
   const totals = useMemo(() => {
     const totalAmountPaise = filteredRows.reduce((s, r) => s + r.totalPaise, 0);
+    const totalPaidPaise = filteredRows.reduce((s, r) => s + r.paidPaise, 0);
+    const totalDuePaise = filteredRows.reduce((s, r) => s + r.duePaise, 0);
     const totalQty = filteredRows.reduce((s, r) => s + r.qty, 0);
     return {
       count: filteredRows.length,
       totalAmountPaise,
+      totalPaidPaise,
+      totalDuePaise,
       totalQty,
     };
   }, [filteredRows]);
 
   const handleResetAll = () => {
     setSearchQuery('');
+    setPlanFilter('all');
     setTimeRange('all');
     setSpecificDate('');
     setCategoryFilter('all');
+  };
+
+  const handleRecordPartialPayment = (row: PurchaseLookupRow) => {
+    const rs = Number(settleAmountRs);
+    const maxRs = row.duePaise / 100;
+    if (!Number.isFinite(rs) || rs <= 0 || rs > maxRs) {
+      setStatusNotice(
+        t(
+          `Enter amount between ₹1 and ₹${maxRs.toLocaleString('en-IN')}.`,
+          `₹1 से ₹${maxRs.toLocaleString('en-IN')} के बीच राशि दर्ज करें।`
+        )
+      );
+      return;
+    }
+
+    const entry: PaymentHistoryLog = {
+      id: `pay-${Date.now()}`,
+      date: todayIso,
+      amountPaise: Math.round(rs * 100),
+      mode: settleMode,
+      note:
+        rs >= maxRs
+          ? t('Final due cleared', 'बकाया पूरा जमा')
+          : t('Partial payment received', 'आंशिक भुगतान प्राप्त'),
+    };
+
+    setExtraPaymentsByRow((prev) => ({
+      ...prev,
+      [row.id]: [entry, ...(prev[row.id] || [])],
+    }));
+    setSettleAmountRs('');
+    setSettleRowId(null);
+    setStatusNotice(
+      t(
+        `Recorded ${formatInr(entry.amountPaise)} for ${row.customerName}.`,
+        `${row.customerName} के लिए ${formatInr(entry.amountPaise)} दर्ज हो गया।`
+      )
+    );
   };
 
   const handlePrintBill = (row: PurchaseLookupRow) => {
@@ -323,9 +504,15 @@ export const DesktopCustomersView: React.FC<{
       setStatusNotice(`${t('Printed', 'प्रिंट भेजा गया')}: ${row.billId}`);
       return;
     }
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.print === 'function') {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.print === 'function'
+    ) {
       window.print();
-      setStatusNotice(`${t('Print dialog opened', 'प्रिंट खोला गया')}: ${row.billId}`);
+      setStatusNotice(
+        `${t('Print dialog opened', 'प्रिंट खोला गया')}: ${row.billId}`
+      );
       return;
     }
     setStatusNotice(`${t('Bill ready', 'बिल तैयार')}: ${row.billId}`);
@@ -334,7 +521,9 @@ export const DesktopCustomersView: React.FC<{
   const handleSendWhatsapp = (row: PurchaseLookupRow) => {
     if (typeof shareBillWhatsapp === 'function') {
       shareBillWhatsapp(row.rawBill);
-      setStatusNotice(`${t('WhatsApp opened', 'व्हाट्सएप खोला गया')}: ${row.billId}`);
+      setStatusNotice(
+        `${t('WhatsApp opened', 'व्हाट्सएप खोला गया')}: ${row.billId}`
+      );
       return;
     }
     const textEncoded = encodeURIComponent(buildReceiptText(row));
@@ -342,7 +531,9 @@ export const DesktopCustomersView: React.FC<{
       ? `https://wa.me/91${row.customerPhone}?text=${textEncoded}`
       : `https://wa.me/?text=${textEncoded}`;
     Linking.openURL(url);
-    setStatusNotice(`${t('WhatsApp opened', 'व्हाट्सएप खोला गया')}: ${row.billId}`);
+    setStatusNotice(
+      `${t('WhatsApp opened', 'व्हाट्सएप खोला गया')}: ${row.billId}`
+    );
   };
 
   return (
@@ -355,13 +546,96 @@ export const DesktopCustomersView: React.FC<{
           ]}
         >
           <Check size={15} color={palette.green} />
-          <Text style={{ color: palette.green, fontSize: 12.5, fontWeight: '700' }}>
+          <Text
+            style={{ color: palette.green, fontSize: 12.5, fontWeight: '700' }}
+          >
             {statusNotice}
           </Text>
         </View>
       )}
 
-      {/* Search by Bill ID / Customer / Item + Period & Category Filters */}
+      {/* Separated Summary Cards: All vs Full Payment vs Partial Payment */}
+      <View style={styles.planCardsRow}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => setPlanFilter('all')}
+          style={[
+            styles.planStatCard,
+            {
+              backgroundColor: palette.card,
+              borderColor: planFilter === 'all' ? palette.blue : palette.border,
+              borderWidth: planFilter === 'all' ? 2 : 1,
+            },
+          ]}
+        >
+          <View style={styles.rowBetween}>
+            <Text style={[styles.mutedTxt, { color: palette.muted, fontWeight: '700' }]}>
+              {t('All Customers', 'सभी ग्राहक')}
+            </Text>
+            <ReceiptText size={16} color={palette.blue} />
+          </View>
+          <Text style={[styles.planBigVal, { color: palette.text }]}>
+            {breakdownByPlan.allCount} {t('Bills', 'बिल')}
+          </Text>
+          <Text style={[styles.captionText, { color: palette.muted }]}>
+            {t('Total Paid:', 'कुल जमा:')} {formatInr(totals.totalPaidPaise)}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => setPlanFilter('full')}
+          style={[
+            styles.planStatCard,
+            {
+              backgroundColor: palette.card,
+              borderColor: planFilter === 'full' ? palette.green : palette.border,
+              borderWidth: planFilter === 'full' ? 2 : 1,
+            },
+          ]}
+        >
+          <View style={styles.rowBetween}>
+            <Text style={[styles.mutedTxt, { color: palette.green, fontWeight: '700' }]}>
+              {t('Full Payment Customers', 'पूरा भुगतान वाले ग्राहक')}
+            </Text>
+            <CheckCircle2 size={16} color={palette.green} />
+          </View>
+          <Text style={[styles.planBigVal, { color: palette.green }]}>
+            {breakdownByPlan.fullCount} {t('Bills', 'बिल')}
+          </Text>
+          <Text style={[styles.captionText, { color: palette.muted }]}>
+            {t('Collected:', 'प्राप्त राशि:')} {formatInr(breakdownByPlan.fullPaidPaise)}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => setPlanFilter('partial')}
+          style={[
+            styles.planStatCard,
+            {
+              backgroundColor: palette.card,
+              borderColor: planFilter === 'partial' ? palette.orange : palette.border,
+              borderWidth: planFilter === 'partial' ? 2 : 1,
+            },
+          ]}
+        >
+          <View style={styles.rowBetween}>
+            <Text style={[styles.mutedTxt, { color: palette.orange, fontWeight: '700' }]}>
+              {t('Partial Payment Customers', 'आंशिक भुगतान वाले ग्राहक')}
+            </Text>
+            <Clock size={16} color={palette.orange} />
+          </View>
+          <Text style={[styles.planBigVal, { color: palette.orange }]}>
+            {breakdownByPlan.partialCount} {t('Bills', 'बिल')}
+          </Text>
+          <Text style={[styles.captionText, { color: palette.red, fontWeight: '700' }]}>
+            {t('Pending Due:', 'कुल बकाया:')} {formatInr(breakdownByPlan.partialDuePaise)}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Search + Period & Category Filters */}
       <View
         style={[
           styles.filterCard,
@@ -379,8 +653,8 @@ export const DesktopCustomersView: React.FC<{
             <TextInput
               style={[styles.searchInput, { color: palette.text }]}
               placeholder={t(
-                'Search Bill ID, customer name, phone or item...',
-                'Bill ID, ग्राहक का नाम, फ़ोन या सामान खोजें...'
+                'Search Bill ID, customer name, phone, address or item...',
+                'Bill ID, ग्राहक नाम, फ़ोन, पता या सामान खोजें...'
               )}
               placeholderTextColor={palette.muted}
               value={searchQuery}
@@ -395,9 +669,18 @@ export const DesktopCustomersView: React.FC<{
 
           <View style={styles.summaryStrip}>
             <Text style={[styles.mutedTxt, { color: palette.muted }]}>
-              {totals.count} {t('bills', 'बिल')} • {totals.totalQty} {t('qty', 'मात्रा')} •{' '}
+              {totals.count} {t('bills', 'बिल')} • {totals.totalQty}{' '}
+              {t('qty', 'मात्रा')} •{' '}
               <Text style={{ color: palette.blue, fontWeight: '700' }}>
                 {formatInr(totals.totalAmountPaise)}
+              </Text>{' '}
+              •{' '}
+              <Text style={{ color: palette.green, fontWeight: '700' }}>
+                {t('Paid:', 'जमा:')} {formatInr(totals.totalPaidPaise)}
+              </Text>{' '}
+              •{' '}
+              <Text style={{ color: palette.red, fontWeight: '700' }}>
+                {t('Due:', 'बाकी:')} {formatInr(totals.totalDuePaise)}
               </Text>
             </Text>
 
@@ -409,14 +692,20 @@ export const DesktopCustomersView: React.FC<{
               onPress={handleResetAll}
             >
               <RotateCcw size={13} color={palette.muted} />
-              <Text style={{ color: palette.muted, fontSize: 12, fontWeight: '600' }}>
+              <Text
+                style={{
+                  color: palette.muted,
+                  fontSize: 12,
+                  fontWeight: '600',
+                }}
+              >
                 {t('Reset', 'रीसेट')}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Time Period Filter: Date / Week / Month / Year */}
+        {/* Time Period Filter */}
         <View style={styles.filterGroupRow}>
           <View style={styles.inlineGap6}>
             <Calendar size={14} color={palette.blue} />
@@ -525,7 +814,7 @@ export const DesktopCustomersView: React.FC<{
         </View>
       </View>
 
-      {/* Purchase & Bill Lookup List with Print + WhatsApp Actions */}
+      {/* Customer Cards with Clear Full vs Partial Details */}
       {filteredRows.length === 0 ? (
         <View
           style={[
@@ -535,107 +824,355 @@ export const DesktopCustomersView: React.FC<{
         >
           <ReceiptText size={28} color={palette.muted} />
           <Text style={[styles.emptyTitle, { color: palette.text }]}>
-            {t('No matching bills or purchases found', 'कोई बिल या खरीद रिकॉर्ड नहीं मिला')}
+            {t(
+              'No matching bills or purchases found',
+              'कोई बिल या खरीद रिकॉर्ड नहीं मिला'
+            )}
           </Text>
           <Text style={[styles.mutedTxt, { color: palette.muted }]}>
             {t(
-              'Try changing the date, week, month, year, category, or Bill ID search.',
-              'अवधि, कैटेगरी या Bill ID बदलकर खोजें।'
+              'Try changing the payment type, period, category, or search query.',
+              'भुगतान प्रकार, अवधि, कैटेगरी या खोज बदलकर देखें।'
             )}
           </Text>
         </View>
       ) : (
-        <View style={{ gap: 10 }}>
-          {filteredRows.map((row) => (
-            <View
-              key={row.id}
-              style={[
-                styles.recordCard,
-                { backgroundColor: palette.card, borderColor: palette.border },
-              ]}
-            >
-              <View style={styles.recordLeft}>
-                <View style={styles.inlineGap8}>
-                  <View
-                    style={[
-                      styles.billTag,
-                      { backgroundColor: palette.blueTint, borderColor: palette.blue },
-                    ]}
-                  >
-                    <Text style={{ color: palette.blue, fontSize: 11.5, fontWeight: '700' }}>
-                      {row.billId}
+        <View style={{ gap: 12 }}>
+          {filteredRows.map((row) => {
+            const isSettling = settleRowId === row.id;
+            return (
+              <View
+                key={row.id}
+                style={[
+                  styles.recordCard,
+                  {
+                    backgroundColor: palette.card,
+                    borderColor: row.isPartialRecord
+                      ? palette.orange
+                      : palette.border,
+                  },
+                ]}
+              >
+                <View style={styles.recordTopRow}>
+                  <View style={styles.recordLeft}>
+                    <View style={styles.inlineGap8}>
+                      <View
+                        style={[
+                          styles.billTag,
+                          {
+                            backgroundColor: palette.blueTint,
+                            borderColor: palette.blue,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: palette.blue,
+                            fontSize: 11.5,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {row.billId}
+                        </Text>
+                      </View>
+
+                      <View
+                        style={[
+                          styles.billTag,
+                          {
+                            backgroundColor: row.isPartialRecord
+                              ? 'rgba(217, 119, 6, 0.14)'
+                              : palette.greenTint,
+                            borderColor: row.isPartialRecord
+                              ? palette.orange
+                              : palette.green,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: row.isPartialRecord
+                              ? palette.orange
+                              : palette.green,
+                            fontSize: 11,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {row.isPartialRecord
+                            ? t('Partial Payment', 'आंशिक भुगतान')
+                            : t('Full Payment', 'पूरा भुगतान')}
+                        </Text>
+                      </View>
+
+                      <Text style={[styles.semiTxt, { color: palette.text }]}>
+                        {row.customerName}
+                      </Text>
+                    </View>
+
+                    {/* Contact & Address Block */}
+                    <View style={styles.contactStrip}>
+                      {!!row.customerPhone && (
+                        <View style={styles.inlineGap6}>
+                          <Phone size={12} color={palette.blue} />
+                          <Text
+                            style={[styles.mutedTxt, { color: palette.text, fontWeight: '600' }]}
+                          >
+                            {row.customerPhone}
+                          </Text>
+                        </View>
+                      )}
+                      {!!row.customerAddress && (
+                        <View style={styles.inlineGap6}>
+                          <MapPin size={12} color={palette.muted} />
+                          <Text
+                            style={[styles.mutedTxt, { color: palette.muted }]}
+                          >
+                            {row.customerAddress}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+
+                    <Text style={[styles.itemLine, { color: palette.text }]}>
+                      {row.productName}{' '}
+                      <Text style={{ color: palette.muted, fontWeight: '500' }}>
+                        ({row.categoryLabel}) • {t('Qty:', 'मात्रा:')} {row.qty}{' '}
+                        {row.unit}
+                      </Text>
+                    </Text>
+
+                    <Text style={[styles.mutedTxt, { color: palette.muted }]}>
+                      {t('Date:', 'तारीख:')} {row.dateStr || '-'} •{' '}
+                      {row.paymentMode} • {t('Paid:', 'जमा:')}{' '}
+                      <Text style={{ color: palette.green, fontWeight: '700' }}>
+                        {formatInr(row.paidPaise)}
+                      </Text>
                     </Text>
                   </View>
 
-                  <Text style={[styles.semiTxt, { color: palette.text }]}>
-                    {row.customerName}
-                  </Text>
+                  <View style={styles.recordRight}>
+                    <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                      <Text
+                        style={{
+                          color: palette.blue,
+                          fontSize: 16,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {formatInr(row.totalPaise)}
+                      </Text>
+                      {row.isPartialRecord || row.duePaise > 0 ? (
+                        <Text
+                          style={{
+                            color: row.duePaise > 0 ? palette.red : palette.green,
+                            fontSize: 12,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {row.duePaise > 0
+                            ? `${t('Balance Due:', 'बकाया:')} ${formatInr(row.duePaise)}`
+                            : t('Partial Settled', 'आंशिक बकाया पूरा')}
+                        </Text>
+                      ) : (
+                        <Text
+                          style={{
+                            color: palette.green,
+                            fontSize: 12,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {t('Paid in Full', 'पूरा जमा')}
+                        </Text>
+                      )}
+                    </View>
 
-                  {!!row.customerPhone && (
-                    <Text style={[styles.mutedTxt, { color: palette.muted }]}>
-                      • {row.customerPhone}
-                    </Text>
-                  )}
+                    <View style={styles.actionBtnsRow}>
+                      {row.duePaise > 0 && (
+                        <TouchableOpacity
+                          style={[
+                            styles.actionBtn,
+                            {
+                              backgroundColor: palette.blueTint,
+                              borderColor: palette.blue,
+                            },
+                          ]}
+                          onPress={() => {
+                            if (isSettling) {
+                              setSettleRowId(null);
+                            } else {
+                              setSettleRowId(row.id);
+                              setSettleAmountRs(
+                                String(Math.round(row.duePaise / 100))
+                              );
+                            }
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.actionBtnTxt,
+                              { color: palette.blue },
+                            ]}
+                          >
+                            {t('Pay Due', 'बाकी जमा')}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+
+                      <TouchableOpacity
+                        style={[
+                          styles.actionBtn,
+                          {
+                            backgroundColor: palette.cardSub,
+                            borderColor: palette.border,
+                          },
+                        ]}
+                        onPress={() => handlePrintBill(row)}
+                      >
+                        <Printer size={14} color={palette.text} />
+                        <Text
+                          style={[styles.actionBtnTxt, { color: palette.text }]}
+                        >
+                          {t('Print', 'प्रिंट')}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={[
+                          styles.actionBtn,
+                          {
+                            backgroundColor: palette.greenTint,
+                            borderColor: palette.green,
+                          },
+                        ]}
+                        onPress={() => handleSendWhatsapp(row)}
+                      >
+                        <MessageCircle size={14} color={palette.green} />
+                        <Text
+                          style={[styles.actionBtnTxt, { color: palette.green }]}
+                        >
+                          WhatsApp
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                 </View>
 
-                <Text style={[styles.itemLine, { color: palette.text }]}>
-                  {row.productName}{' '}
-                  <Text style={{ color: palette.muted, fontWeight: '500' }}>
-                    ({row.categoryLabel}) • {t('Qty:', 'मात्रा:')} {row.qty} {row.unit}
-                  </Text>
-                </Text>
-
-                <Text style={[styles.mutedTxt, { color: palette.muted }]}>
-                  {t('Date:', 'तारीख:')} {row.dateStr || '-'} • {row.paymentMode}
-                </Text>
-              </View>
-
-              <View style={styles.recordRight}>
-                <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                  <Text style={{ color: palette.blue, fontSize: 15.5, fontWeight: '700' }}>
-                    {formatInr(row.totalPaise)}
-                  </Text>
-                  {row.duePaise > 0 ? (
-                    <Text style={{ color: palette.red, fontSize: 11.5, fontWeight: '700' }}>
-                      {t('Due:', 'बाकी:')} {formatInr(row.duePaise)}
-                    </Text>
-                  ) : (
-                    <Text style={{ color: palette.green, fontSize: 11.5, fontWeight: '700' }}>
-                      {t('Paid', 'चुकाया')}
-                    </Text>
-                  )}
-                </View>
-
-                <View style={styles.actionBtnsRow}>
-                  <TouchableOpacity
+                {/* Partial Due Settlement Box */}
+                {isSettling && row.duePaise > 0 && (
+                  <View
                     style={[
-                      styles.actionBtn,
-                      { backgroundColor: palette.cardSub, borderColor: palette.border },
+                      styles.settleBox,
+                      {
+                        backgroundColor: palette.cardSub,
+                        borderColor: palette.border,
+                      },
                     ]}
-                    onPress={() => handlePrintBill(row)}
                   >
-                    <Printer size={14} color={palette.text} />
-                    <Text style={[styles.actionBtnTxt, { color: palette.text }]}>
-                      {t('Print', 'प्रिंट')}
+                    <Text
+                      style={[
+                        styles.mutedTxt,
+                        { color: palette.text, fontWeight: '700' },
+                      ]}
+                    >
+                      {t(
+                        'Record Partial / Due Payment',
+                        'आंशिक / बकाया भुगतान दर्ज करें'
+                      )}{' '}
+                      ({t('Max:', 'अधिकतम:')} {formatInr(row.duePaise)})
                     </Text>
-                  </TouchableOpacity>
 
-                  <TouchableOpacity
+                    <View style={styles.inlineGap8}>
+                      <TextInput
+                        style={[
+                          styles.settleInput,
+                          {
+                            backgroundColor: palette.card,
+                            borderColor: palette.border,
+                            color: palette.text,
+                          },
+                        ]}
+                        keyboardType="numeric"
+                        placeholder="₹"
+                        placeholderTextColor={palette.muted}
+                        value={settleAmountRs}
+                        onChangeText={setSettleAmountRs}
+                      />
+
+                      {(['UPI', 'Cash'] as const).map((md) => (
+                        <TouchableOpacity
+                          key={md}
+                          style={[
+                            styles.chipBtn,
+                            {
+                              backgroundColor:
+                                settleMode === md ? palette.blue : palette.card,
+                              borderColor:
+                                settleMode === md ? palette.blue : palette.border,
+                            },
+                          ]}
+                          onPress={() => setSettleMode(md)}
+                        >
+                          <Text
+                            style={{
+                              color: settleMode === md ? '#FFFFFF' : palette.text,
+                              fontSize: 12,
+                              fontWeight: '600',
+                            }}
+                          >
+                            {md}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+
+                      <TouchableOpacity
+                        style={[
+                          styles.actionBtn,
+                          {
+                            backgroundColor: palette.green,
+                            borderColor: palette.green,
+                          },
+                        ]}
+                        onPress={() => handleRecordPartialPayment(row)}
+                      >
+                        <Check size={14} color="#FFFFFF" />
+                        <Text style={[styles.actionBtnTxt, { color: '#FFFFFF' }]}>
+                          {t('Save Payment', 'सेव करें')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+
+                {/* Payment History Log */}
+                {row.paymentHistory.length > 0 && (
+                  <View
                     style={[
-                      styles.actionBtn,
-                      { backgroundColor: palette.greenTint, borderColor: palette.green },
+                      styles.historyStrip,
+                      { borderTopColor: palette.border },
                     ]}
-                    onPress={() => handleSendWhatsapp(row)}
                   >
-                    <MessageCircle size={14} color={palette.green} />
-                    <Text style={[styles.actionBtnTxt, { color: palette.green }]}>
-                      WhatsApp
+                    <Text
+                      style={[
+                        styles.captionText,
+                        { color: palette.muted, fontWeight: '700' },
+                      ]}
+                    >
+                      {t('Payment History:', 'भुगतान इतिहास:')}
                     </Text>
-                  </TouchableOpacity>
-                </View>
+                    {row.paymentHistory.map((ph) => (
+                      <Text
+                        key={ph.id}
+                        style={[styles.captionText, { color: palette.muted }]}
+                      >
+                        • {ph.date}: {formatInr(ph.amountPaise)} ({ph.mode}) —{' '}
+                        {ph.note}
+                      </Text>
+                    ))}
+                  </View>
+                )}
               </View>
-            </View>
-          ))}
+            );
+          })}
         </View>
       )}
     </View>
@@ -646,10 +1183,16 @@ const styles = StyleSheet.create({
   rootStack: {
     gap: 16,
   },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
   inlineGap6: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   inlineGap8: {
     flexDirection: 'row',
@@ -657,8 +1200,14 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  contactStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 14,
+  },
   semiTxt: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '700',
   },
   itemLine: {
@@ -667,6 +1216,10 @@ const styles = StyleSheet.create({
   },
   mutedTxt: {
     fontSize: 12.5,
+    fontWeight: '500',
+  },
+  captionText: {
+    fontSize: 11.5,
     fontWeight: '500',
   },
 
@@ -678,6 +1231,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 11,
     borderWidth: 1,
+  },
+
+  planCardsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  planStatCard: {
+    flex: 1,
+    minWidth: 210,
+    padding: 15,
+    borderRadius: 14,
+    gap: 5,
+  },
+  planBigVal: {
+    fontSize: 19,
+    fontWeight: '800',
   },
 
   filterCard: {
@@ -755,6 +1325,9 @@ const styles = StyleSheet.create({
     padding: 15,
     borderRadius: 14,
     borderWidth: 1,
+    gap: 12,
+  },
+  recordTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -764,7 +1337,7 @@ const styles = StyleSheet.create({
   recordLeft: {
     flex: 1,
     minWidth: 260,
-    gap: 5,
+    gap: 6,
   },
   recordRight: {
     flexDirection: 'row',
@@ -795,6 +1368,26 @@ const styles = StyleSheet.create({
   actionBtnTxt: {
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  settleBox: {
+    padding: 12,
+    borderRadius: 11,
+    borderWidth: 1,
+    gap: 8,
+  },
+  settleInput: {
+    width: 120,
+    height: 36,
+    borderRadius: 9,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  historyStrip: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    gap: 3,
   },
 
   emptyCard: {

@@ -20,43 +20,6 @@ interface Props {
   sessionTickets?: DesktopRepairTicket[];
 }
 
-const SAMPLE_TICKETS: DesktopRepairTicket[] = [
-  {
-    id: 'AE-4082',
-    customerName: 'Rajesh Kulkarni',
-    phone: '9876543210',
-    category: 'fan',
-    deviceModel: 'Crompton HighSpeed 1200mm Ceiling Fan',
-    faultTags: ['Slow Speed / Capacitor'],
-    issueDesc: 'Slow speed and bearing noise during operation.',
-    photoUri:
-      'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=800&q=80',
-    status: 'Awaiting Rate Approval',
-    newPartName: '2.5 µF Capacitor + Bearing (6202)',
-    newPartNote:
-      'New part added during inspection. Updated shop estimate is ₹480.',
-    estimateAmount: 480,
-    proposedRate: 420,
-    createdAt: 'Today, 10:15 AM',
-  },
-  {
-    id: 'AE-4075',
-    customerName: 'Suresh Verma',
-    phone: '9822001122',
-    category: 'pump',
-    deviceModel: 'Kirloskar 0.5HP Self-Priming Pump',
-    faultTags: ['Water Leak / Seal'],
-    issueDesc: 'Shaft seal leaking water.',
-    photoUri: '',
-    status: 'Ready for Pickup',
-    newPartName: 'Mechanical Shaft Seal',
-    newPartNote: 'Seal replaced and tested under load.',
-    estimateAmount: 650,
-    rateConfirmed: true,
-    createdAt: 'Yesterday, 04:30 PM',
-  },
-];
-
 export const DesktopStatusPage: React.FC<Props> = ({
   initialQuery = '',
   sessionTickets = [],
@@ -68,12 +31,9 @@ export const DesktopStatusPage: React.FC<Props> = ({
 
   const [searchText, setSearchText] = useState(initialQuery || '');
   const [selectedId, setSelectedId] = useState<string>(
-    initialQuery || sessionTickets[0]?.id || 'AE-4082'
+    initialQuery || sessionTickets[0]?.id || ''
   );
-  const [customOverrides, setCustomOverrides] = useState<
-    Record<string, Partial<DesktopRepairTicket>>
-  >({});
-  const [offerInput, setOfferInput] = useState('420');
+  const [offerInput, setOfferInput] = useState('');
   const [feedbackMsg, setFeedbackMsg] = useState('');
 
   useEffect(() => {
@@ -87,35 +47,51 @@ export const DesktopStatusPage: React.FC<Props> = ({
     const ctxList = Array.isArray(repairCtx?.tickets) ? repairCtx.tickets : [];
     const mergedMap = new Map<string, DesktopRepairTicket>();
 
-    [...sessionTickets, ...ctxList, ...SAMPLE_TICKETS].forEach((item: any) => {
-      const id = String(item?.id || item?.tokenId || '').trim();
+    [...sessionTickets, ...ctxList].forEach((item: any) => {
+      const id = String(item?.id || item?.repairId || item?.tokenId || '')
+        .trim()
+        .toUpperCase();
       if (!id) return;
+
+      const est = Number(
+        item?.rateAmount ?? item?.estimateAmount ?? item?.rateRupees ?? 480
+      );
+      const offer =
+        typeof item?.negotiatedRate === 'number'
+          ? item.negotiatedRate
+          : typeof item?.proposedRate === 'number'
+          ? item.proposedRate
+          : undefined;
+
       if (!mergedMap.has(id)) {
         mergedMap.set(id, {
           id,
-          customerName: item?.customerName || 'Customer',
+          customerName: item?.customerName || t('Customer', 'ग्राहक'),
           phone: String(item?.phone || ''),
           category: item?.category || 'fan',
-          deviceModel: item?.deviceModel || item?.itemName || 'Repair Item',
+          deviceModel:
+            item?.deviceModel ||
+            item?.productName ||
+            item?.itemName ||
+            t('Repair Item', 'रिपेयर सामान'),
           faultTags: Array.isArray(item?.faultTags) ? item.faultTags : [],
           issueDesc: item?.issueDesc || item?.problem || '',
-          photoUri: item?.photoUri || '',
+          photoUri:
+            item?.photoUri ||
+            (Array.isArray(item?.photos) ? item.photos[0] || '' : ''),
           status: item?.status || 'TOKEN_ISSUED',
           newPartName: item?.newPartName || '',
           newPartNote: item?.newPartNote || '',
-          estimateAmount: Number(item?.estimateAmount || item?.rateAmount || 480),
-          proposedRate: item?.proposedRate,
+          estimateAmount: est,
+          proposedRate: offer,
           rateConfirmed: Boolean(item?.rateConfirmed || item?.estimateApproved),
-          createdAt: item?.createdAt || 'Today',
+          createdAt: item?.createdAt || t('Today', 'आज'),
         });
       }
     });
 
-    return Array.from(mergedMap.values()).map((tItem) => ({
-      ...tItem,
-      ...(customOverrides[tItem.id] || {}),
-    }));
-  }, [repairCtx?.tickets, sessionTickets, customOverrides]);
+    return Array.from(mergedMap.values());
+  }, [repairCtx?.tickets, sessionTickets, t]);
 
   const filteredTickets = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -124,23 +100,25 @@ export const DesktopStatusPage: React.FC<Props> = ({
       (tk) =>
         tk.id.toLowerCase().includes(q) ||
         tk.phone.toLowerCase().includes(q) ||
+        tk.customerName.toLowerCase().includes(q) ||
         tk.deviceModel.toLowerCase().includes(q)
     );
   }, [allTickets, searchText]);
 
   const activeTicket = useMemo(() => {
-    const found =
+    return (
       filteredTickets.find((tk) => tk.id === selectedId) ||
       allTickets.find((tk) => tk.id === selectedId) ||
       filteredTickets[0] ||
-      allTickets[0];
-    return found;
+      allTickets[0] ||
+      null
+    );
   }, [filteredTickets, allTickets, selectedId]);
 
   useEffect(() => {
     if (activeTicket) {
       setOfferInput(
-        String(activeTicket.proposedRate || activeTicket.estimateAmount || 420)
+        String(activeTicket.proposedRate || activeTicket.estimateAmount || 400)
       );
       setFeedbackMsg('');
     }
@@ -154,37 +132,33 @@ export const DesktopStatusPage: React.FC<Props> = ({
       return;
     }
 
-    setCustomOverrides((prev) => ({
-      ...prev,
-      [activeTicket.id]: {
-        ...(prev[activeTicket.id] || {}),
-        proposedRate: numericOffer,
-        status: 'Rate Negotiation Sent',
-      },
-    }));
-
     try {
-      if (typeof repairCtx?.proposeRate === 'function') {
-        await repairCtx.proposeRate(activeTicket.id, numericOffer);
+      if (typeof repairCtx?.proposeRateNegotiation === 'function') {
+        await repairCtx.proposeRateNegotiation(
+          activeTicket.id,
+          numericOffer,
+          t('Customer counter offer', 'ग्राहक का रेट प्रस्ताव'),
+          'Customer'
+        );
       } else if (typeof repairCtx?.updateTicket === 'function') {
         await repairCtx.updateTicket(activeTicket.id, {
           proposedRate: numericOffer,
           negotiatedRate: numericOffer,
-          status: 'Rate Negotiation Sent',
+          status: 'RATE_NEGOTIATION',
         });
       }
     } catch {
-      // Local override keeps state updated
+      // Keep feedback visible
     }
 
     setFeedbackMsg(
       t(
-        `Proposed rate ₹${numericOffer.toLocaleString(
+        `Sent rate proposal ₹${numericOffer.toLocaleString(
           'en-IN'
-        )} sent for token ${activeTicket.id}.`,
-        `टोकन ${activeTicket.id} के लिए ₹${numericOffer.toLocaleString(
+        )} for ${activeTicket.id} to shop desk.`,
+        `${activeTicket.id} के लिए ₹${numericOffer.toLocaleString(
           'en-IN'
-        )} का प्रस्ताव भेज दिया गया है।`
+        )} का रेट प्रस्ताव दुकान डेस्क को भेज दिया गया।`
       )
     );
   };
@@ -193,37 +167,28 @@ export const DesktopStatusPage: React.FC<Props> = ({
     if (!activeTicket) return;
     const rateToConfirm = activeTicket.estimateAmount || 480;
 
-    setCustomOverrides((prev) => ({
-      ...prev,
-      [activeTicket.id]: {
-        ...(prev[activeTicket.id] || {}),
-        rateConfirmed: true,
-        status: 'Rate Confirmed · In Repair',
-      },
-    }));
-
     try {
       if (typeof repairCtx?.approveEstimate === 'function') {
-        await repairCtx.approveEstimate(activeTicket.id);
+        await repairCtx.approveEstimate(activeTicket.id, rateToConfirm);
       } else if (typeof repairCtx?.updateTicket === 'function') {
         await repairCtx.updateTicket(activeTicket.id, {
           estimateApproved: true,
           rateConfirmed: true,
-          status: 'In Repair',
+          status: 'IN_REPAIR',
         });
       }
     } catch {
-      // Local override keeps state updated
+      // Keep feedback visible
     }
 
     setFeedbackMsg(
       t(
         `Confirmed ₹${rateToConfirm.toLocaleString('en-IN')} for ${
           activeTicket.id
-        }. Repair in progress.`,
+        }. Repair is now in progress.`,
         `${activeTicket.id} के लिए ₹${rateToConfirm.toLocaleString(
           'en-IN'
-        )} की पुष्टि हो गई। रिपेयर जारी है।`
+        )} पक्का हो गया। रिपेयर जारी है।`
       )
     );
   };
@@ -241,14 +206,13 @@ export const DesktopStatusPage: React.FC<Props> = ({
           </Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
             {t(
-              'Select a token to view new part notifications, timeline, and negotiate or confirm rates.',
-              'नए पार्ट की सूचना, टाइमलाइन और रेट नेगोशिएशन के लिए टोकन चुनें।'
+              'Synced with shop desk — view new parts added, track progress, and negotiate or confirm rates.',
+              'दुकान डेस्क से सिंक — जोड़े गए पार्ट देखें, स्टेटस ट्रैक करें और रेट पर बात करें।'
             )}
           </Text>
         </View>
 
         <View style={styles.masterDetailRow}>
-          {/* Left Column: Search + Token List */}
           <View style={styles.leftCol}>
             <View
               style={[
@@ -260,7 +224,7 @@ export const DesktopStatusPage: React.FC<Props> = ({
               ]}
             >
               <Text style={[styles.smallLabel, { color: colors.text }]}>
-                {t('Token ID or Mobile Number', 'टोकन ID या मोबाइल नंबर')}
+                {t('Token ID, Name or Mobile', 'टोकन ID, नाम या मोबाइल')}
               </Text>
               <View
                 style={[
@@ -321,7 +285,7 @@ export const DesktopStatusPage: React.FC<Props> = ({
                     <Text
                       style={[styles.tokenSub, { color: colors.textMuted }]}
                     >
-                      {`${tk.category.toUpperCase()} · Est. ₹${tk.estimateAmount.toLocaleString(
+                      {`${tk.customerName} · ₹${tk.estimateAmount.toLocaleString(
                         'en-IN'
                       )}`}
                     </Text>
@@ -331,7 +295,6 @@ export const DesktopStatusPage: React.FC<Props> = ({
             </View>
           </View>
 
-          {/* Right Column: Detail + New Part Alert + Rate Negotiation */}
           <View style={styles.rightCol}>
             {activeTicket ? (
               <View
@@ -343,7 +306,6 @@ export const DesktopStatusPage: React.FC<Props> = ({
                   },
                 ]}
               >
-                {/* Header */}
                 <View
                   style={[
                     styles.detailHeader,
@@ -374,33 +336,31 @@ export const DesktopStatusPage: React.FC<Props> = ({
                   </View>
                 </View>
 
-                {/* New Part Notification Banner */}
                 {Boolean(activeTicket.newPartName || activeTicket.newPartNote) && (
                   <View style={styles.newPartBanner}>
                     <AlertCircle size={18} color="#B45309" />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={styles.newPartTitle}>
                         {t(
-                          `New Part Notification: ${
-                            activeTicket.newPartName || 'Spare Part'
+                          `Part / Desk Update: ${
+                            activeTicket.newPartName || 'Repair Note'
                           }`,
-                          `नया पार्ट अपडेट: ${
-                            activeTicket.newPartName || 'स्पेयर पार्ट'
+                          `पार्ट / डेस्क अपडेट: ${
+                            activeTicket.newPartName || 'रिपेयर नोट'
                           }`
                         )}
                       </Text>
                       <Text style={styles.newPartDesc}>
                         {activeTicket.newPartNote ||
                           t(
-                            'New part added for repair.',
-                            'रिपेयर के लिए नया पार्ट जोड़ा गया है।'
+                            'Updated by shop repair desk.',
+                            'दुकान रिपेयर डेस्क द्वारा अपडेट किया गया।'
                           )}
                       </Text>
                     </View>
                   </View>
                 )}
 
-                {/* Photo + Timeline */}
                 <View style={styles.photoTimelineRow}>
                   <View style={styles.photoBox}>
                     <Text style={[styles.smallLabel, { color: colors.text }]}>
@@ -436,7 +396,7 @@ export const DesktopStatusPage: React.FC<Props> = ({
                           <Text
                             style={[styles.tlTitle, { color: colors.text }]}
                           >
-                            {t('Token Generated', 'टोकन बना')}
+                            {t('Token Registered', 'टोकन दर्ज')}
                           </Text>
                           <Text
                             style={[styles.tlSub, { color: colors.textMuted }]}
@@ -452,16 +412,13 @@ export const DesktopStatusPage: React.FC<Props> = ({
                           <Text
                             style={[styles.tlTitle, { color: colors.text }]}
                           >
-                            {t('Inspection & Part Check', 'जांच व पार्ट अपडेट')}
+                            {t('Reported Issue', 'दर्ज समस्या')}
                           </Text>
                           <Text
                             style={[styles.tlSub, { color: colors.textMuted }]}
                           >
                             {activeTicket.issueDesc ||
-                              t(
-                                'Device inspected at counter',
-                                'काउंटर पर जांच हुई'
-                              )}
+                              t('Inspected at shop', 'दुकान पर जांच जारी')}
                           </Text>
                         </View>
                       </View>
@@ -491,8 +448,8 @@ export const DesktopStatusPage: React.FC<Props> = ({
                             {activeTicket.rateConfirmed
                               ? t('Work proceeding', 'काम आगे बढ़ रहा है')
                               : t(
-                                  'Confirm estimate or send your rate',
-                                  'अनुमान मानें या अपना रेट भेजें'
+                                  'Confirm estimate or send your offer',
+                                  'रेट पक्का करें या अपना ऑफर भेजें'
                                 )}
                           </Text>
                         </View>
@@ -501,7 +458,6 @@ export const DesktopStatusPage: React.FC<Props> = ({
                   </View>
                 </View>
 
-                {/* Rate & Negotiation Box */}
                 <View
                   style={[
                     styles.negBox,
@@ -518,8 +474,8 @@ export const DesktopStatusPage: React.FC<Props> = ({
                       </Text>
                       <Text style={[styles.negSub, { color: colors.textMuted }]}>
                         {t(
-                          'Accept the shop estimate or send your proposed rate in ₹.',
-                          'दुकान का रेट स्वीकार करें या अपना प्रस्तावित रेट (₹) भेजें।'
+                          'Accept the shop rate or send your proposed rate in ₹.',
+                          'दुकान का रेट मानें या अपना प्रस्तावित रेट (₹) भेजें।'
                         )}
                       </Text>
                     </View>
@@ -591,7 +547,24 @@ export const DesktopStatusPage: React.FC<Props> = ({
                   )}
                 </View>
               </View>
-            ) : null}
+            ) : (
+              <View
+                style={[
+                  styles.detailCard,
+                  {
+                    backgroundColor: isDark ? colors.card : '#FFFFFF',
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.negSub, { color: colors.textMuted }]}>
+                  {t(
+                    'No repair token selected. Generate a token or search by ID/phone.',
+                    'कोई टोकन नहीं मिला। नया टोकन बनाएं या ID/फ़ोन से खोजें।'
+                  )}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
       </View>
@@ -640,7 +613,7 @@ const styles = StyleSheet.create({
   },
   smallLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   searchInputWrap: {
     flexDirection: 'row',
@@ -671,7 +644,7 @@ const styles = StyleSheet.create({
   },
   tokenIdText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   statusChip: {
     backgroundColor: '#FEF3C7',
@@ -682,11 +655,11 @@ const styles = StyleSheet.create({
   statusChipText: {
     color: '#92400E',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   tokenDevice: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   tokenSub: {
     fontSize: 12,
@@ -714,7 +687,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#E0E7FF',
     color: '#1E3A8A',
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '800',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
@@ -725,7 +698,7 @@ const styles = StyleSheet.create({
   },
   detailTitle: {
     fontSize: 20,
-    fontWeight: '700',
+    fontWeight: '800',
     marginTop: 8,
   },
   alertPill: {
@@ -746,7 +719,7 @@ const styles = StyleSheet.create({
   alertPillText: {
     color: '#92400E',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   newPartBanner: {
     flexDirection: 'row',
@@ -808,7 +781,7 @@ const styles = StyleSheet.create({
   },
   tlTitle: {
     fontSize: 13.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   tlSub: {
     fontSize: 12,
@@ -891,6 +864,6 @@ const styles = StyleSheet.create({
   feedbackText: {
     color: '#15803D',
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

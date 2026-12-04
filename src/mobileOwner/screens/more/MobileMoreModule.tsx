@@ -33,7 +33,9 @@ export const MobileMoreModule: React.FC<Props> = ({ tokens, onLockDesk }) => {
   const [currentScreen, setCurrentScreen] = useState<MoreSubScreen>('overview');
 
   const pendingRepairsCount = useMemo(() => {
-    return repairRequests.filter((r) => String(r.status || '').toLowerCase() === 'pending').length;
+    return repairRequests.filter(
+      (r) => String(r.status || '').toLowerCase() === 'pending'
+    ).length;
   }, [repairRequests]);
 
   const activeWarrantiesCount = useMemo(() => {
@@ -49,22 +51,26 @@ export const MobileMoreModule: React.FC<Props> = ({ tokens, onLockDesk }) => {
     }).length;
   }, [items]);
 
+  const triggerLockReturn = () => {
+    setCurrentScreen('overview');
+    if (typeof onLockDesk === 'function') {
+      onLockDesk();
+    }
+  };
+
   const handleLockDeskConfirm = () => {
     Alert.alert(
       t('Lock Owner Desk', 'मालिक डेस्क लॉक करें'),
-      t('Are you sure you want to lock the session now?', 'क्या आप सत्र को अभी सुरक्षित रूप से लॉक करना चाहते हैं?'),
+      t(
+        'Lock owner desk and return to customer view?',
+        'क्या आप मालिक डेस्क लॉक करके ग्राहक व्यू पर वापस जाना चाहते हैं?'
+      ),
       [
         { text: t('Cancel', 'रद्द करें'), style: 'cancel' },
         {
-          text: t('Lock Now', 'लॉक करें'),
+          text: t('Lock & Go to Customer', 'लॉक करें व ग्राहक व्यू पर जाएं'),
           style: 'destructive',
-          onPress: () => {
-            if (typeof onLockDesk === 'function') {
-              onLockDesk();
-            } else {
-              Alert.alert(t('Desk Locked', 'डेस्क लॉक हो गया'), t('Authentication will be required on return.', 'वापस आने पर ऑथेंटिकेशन की आवश्यकता होगी।'));
-            }
-          },
+          onPress: triggerLockReturn,
         },
       ]
     );

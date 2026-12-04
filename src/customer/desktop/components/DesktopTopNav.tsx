@@ -57,18 +57,17 @@ export const DesktopTopNav: React.FC<Props> = ({
         headerGlass,
         {
           backgroundColor: isDark
-            ? 'rgba(15, 23, 42, 0.88)'
-            : 'rgba(255, 255, 255, 0.88)',
+            ? 'rgba(15, 23, 42, 0.90)'
+            : 'rgba(255, 255, 255, 0.90)',
           borderBottomColor: colors.border,
         },
       ]}
     >
       <View style={styles.inner}>
-        {/* Brand + Open Status */}
         <View style={styles.leftBrand}>
           <TouchableOpacity
             onPress={() => onSelectTab('home')}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
             style={styles.brandBtn}
           >
             <View style={styles.brandDot} />
@@ -80,9 +79,7 @@ export const DesktopTopNav: React.FC<Props> = ({
           <View
             style={[
               styles.openBadge,
-              {
-                backgroundColor: openNow ? '#DCFCE7' : '#FEF3C7',
-              },
+              { backgroundColor: openNow ? '#DCFCE7' : '#FEF3C7' },
             ]}
           >
             <View
@@ -102,7 +99,6 @@ export const DesktopTopNav: React.FC<Props> = ({
           </View>
         </View>
 
-        {/* Center Nav Pill */}
         <View
           style={[
             styles.navPillGroup,
@@ -137,16 +133,18 @@ export const DesktopTopNav: React.FC<Props> = ({
           })}
         </View>
 
-        {/* Right Owner Entry */}
         <TouchableOpacity
           onPress={onOpenOwner}
-          activeOpacity={0.8}
+          activeOpacity={0.82}
           style={[
             styles.ownerBtn,
-            { backgroundColor: isDark ? '#1E293B' : '#F1F5F9' },
+            {
+              backgroundColor: isDark ? '#1E293B' : '#F1F5F9',
+              borderColor: colors.border,
+            },
           ]}
         >
-          <Lock size={14} color={colors.textMuted} />
+          <Lock size={13.5} color={colors.textMuted} />
           <Text style={[styles.ownerText, { color: colors.textMuted }]}>
             {t('Owner Entry', 'ओनर एंट्री')}
           </Text>
@@ -190,7 +188,7 @@ const styles = StyleSheet.create({
   },
   brandName: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
     letterSpacing: 0.6,
   },
   openBadge: {
@@ -208,7 +206,7 @@ const styles = StyleSheet.create({
   },
   openText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   navPillGroup: {
     flexDirection: 'row',
@@ -234,6 +232,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
+    borderWidth: 1,
   },
   ownerText: {
     fontSize: 12,

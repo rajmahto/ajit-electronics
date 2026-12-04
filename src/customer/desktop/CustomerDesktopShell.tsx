@@ -70,7 +70,7 @@ export const CustomerDesktopShell: React.FC<Props> = ({ onOpenOwner }) => {
         />
       )}
 
-      {activeTab === 'shop' && <DesktopShopPage onOpenOwner={onOpenOwner} />}
+      {activeTab === 'shop' && <DesktopShopPage />}
     </View>
   );
 };

@@ -28,7 +28,10 @@ export const withAlpha = (hex: string, alpha: number): string => {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
-export const getMobileThemeTokens = (mode: AppThemeMode, accentHex?: string): MobileThemeTokens => {
+export const getMobileThemeTokens = (
+  mode: AppThemeMode,
+  accentHex?: string
+): MobileThemeTokens => {
   const accent = accentHex && accentHex.trim() ? accentHex.trim() : '#2563EB';
 
   if (mode === 'black') {
@@ -37,11 +40,11 @@ export const getMobileThemeTokens = (mode: AppThemeMode, accentHex?: string): Mo
       cardBg: '#0F0F14',
       cardBorder: '#23232E',
       subtleBg: '#181822',
-      dockBg: 'rgba(18, 18, 24, 0.85)',
+      dockBg: 'rgba(15, 15, 20, 0.64)',
       dockBorder: 'rgba(255, 255, 255, 0.16)',
       textPrimary: '#F8FAFC',
-      textSecondary: '#94A3B8',
-      textMuted: '#64748B',
+      textSecondary: '#CBD5E1',
+      textMuted: '#94A3B8',
       accent,
       accentSoft: withAlpha(accent, 0.18),
       accentBorder: accent,
@@ -56,11 +59,11 @@ export const getMobileThemeTokens = (mode: AppThemeMode, accentHex?: string): Mo
       cardBg: '#131D31',
       cardBorder: '#22324F',
       subtleBg: '#1E2B45',
-      dockBg: 'rgba(19, 29, 49, 0.85)',
-      dockBorder: 'rgba(255, 255, 255, 0.14)',
+      dockBg: 'rgba(19, 29, 49, 0.66)',
+      dockBorder: 'rgba(255, 255, 255, 0.15)',
       textPrimary: '#F8FAFC',
-      textSecondary: '#94A3B8',
-      textMuted: '#64748B',
+      textSecondary: '#CBD5E1',
+      textMuted: '#94A3B8',
       accent,
       accentSoft: withAlpha(accent, 0.18),
       accentBorder: accent,
@@ -74,10 +77,10 @@ export const getMobileThemeTokens = (mode: AppThemeMode, accentHex?: string): Mo
     cardBg: '#FFFFFF',
     cardBorder: '#E2E8F0',
     subtleBg: '#F1F5F9',
-    dockBg: 'rgba(255, 255, 255, 0.88)',
-    dockBorder: '#E2E8F0',
+    dockBg: 'rgba(255, 255, 255, 0.72)',
+    dockBorder: 'rgba(15, 23, 42, 0.10)',
     textPrimary: '#0F172A',
-    textSecondary: '#475569',
+    textSecondary: '#334155',
     textMuted: '#64748B',
     accent,
     accentSoft: withAlpha(accent, 0.12),

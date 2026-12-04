@@ -1,5 +1,12 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Platform,
+  type ViewStyle,
+} from 'react-native';
 import {
   Home,
   Wrench,
@@ -17,13 +24,15 @@ import { useLanguage } from '../context/LanguageContext';
 export const CustomerDock: React.FC = () => {
   const {
     colors,
+    theme,
     customerMode,
     repairTab,
     setRepairTab,
     storeTab,
     setStoreTab,
-  } = useTheme();
+  } = useTheme() as any;
   const { t } = useLanguage();
+  const isDark = theme === 'dark' || theme === 'black';
 
   const repairItems: {
     id: RepairDockTab;
@@ -60,12 +69,39 @@ export const CustomerDock: React.FC = () => {
     }
   };
 
+  const webWrapperStyle: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          position: 'fixed',
+          left: 14,
+          right: 14,
+          bottom: 20,
+          zIndex: 60,
+        } as unknown as ViewStyle)
+      : {};
+
+  const webGlassDockStyle: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          backdropFilter: 'blur(20px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+        } as unknown as ViewStyle)
+      : {};
+
+  const glassBg = isDark
+    ? 'rgba(17, 24, 39, 0.66)'
+    : 'rgba(255, 255, 255, 0.72)';
+
   return (
-    <View style={styles.wrapper} pointerEvents="box-none">
+    <View style={[styles.wrapper, webWrapperStyle]} pointerEvents="box-none">
       <View
         style={[
           styles.dock,
-          { backgroundColor: colors.dockBg, borderColor: colors.glassBorder },
+          webGlassDockStyle,
+          {
+            backgroundColor: colors?.dockBg || glassBg,
+            borderColor: colors?.glassBorder || 'rgba(148, 163, 184, 0.28)',
+          },
         ]}
       >
         {activeItems.map(({ id, labelEn, labelHi, Icon }) => {
@@ -98,14 +134,15 @@ export const CustomerDock: React.FC = () => {
 const styles = StyleSheet.create({
   wrapper: {
     position: 'absolute',
-    left: 0,
-    right: 0,
+    left: 14,
+    right: 14,
     bottom: 22,
     alignItems: 'center',
     zIndex: 50,
   },
   dock: {
-    width: 364,
+    width: '100%',
+    maxWidth: 364,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -123,17 +160,18 @@ const styles = StyleSheet.create({
         elevation: 6,
       },
       default: {
-        boxShadow: '0px 8px 22px rgba(9, 13, 22, 0.09)',
+        boxShadow: '0px 8px 24px rgba(9, 13, 22, 0.12)',
       },
     }),
   },
   tabBtn: {
-    width: 86,
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingVertical: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 6,
     borderRadius: 26,
   },
   activeTab: {

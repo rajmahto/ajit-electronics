@@ -44,6 +44,7 @@ import {
 } from '../../utils/catalogImages';
 
 type PaymentMode = 'UPI' | 'Cash';
+type PaymentPlanType = 'full' | 'partial';
 
 interface BillingPalette {
   card: string;
@@ -131,10 +132,11 @@ export const DesktopBillingView: React.FC<{
   const [billDate, setBillDate] = useState<string>(getTodayIso());
   const [showCalendarPicker, setShowCalendarPicker] = useState(false);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
+  const [paymentPlan, setPaymentPlan] = useState<PaymentPlanType>('full');
   const [custName, setCustName] = useState<string>('');
   const [custPhone, setCustPhone] = useState<string>('');
   const [custAddress, setCustAddress] = useState<string>('');
-  const [paidInput, setPaidInput] = useState<string>('');
+  const [partialPaidInput, setPartialPaidInput] = useState<string>('');
   const [formErrorMsg, setFormErrorMsg] = useState<string>('');
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [isSubmittingBill, setIsSubmittingBill] = useState(false);
@@ -237,7 +239,7 @@ export const DesktopBillingView: React.FC<{
         },
       ];
     });
-    setPaidInput('');
+    setPartialPaidInput('');
   };
 
   const handleUpdateQty = (lineKey: string, delta: number) => {
@@ -281,7 +283,7 @@ export const DesktopBillingView: React.FC<{
   const handleClearCart = () => {
     if (cartLines.length === 0) return;
     setCartLines([]);
-    setPaidInput('');
+    setPartialPaidInput('');
     setFormErrorMsg('');
   };
 
@@ -290,7 +292,8 @@ export const DesktopBillingView: React.FC<{
     setCustName('');
     setCustPhone('');
     setCustAddress('');
-    setPaidInput('');
+    setPartialPaidInput('');
+    setPaymentPlan('full');
     setFormErrorMsg('');
     setShowReviewModal(false);
     setConfirmedBill(null);
@@ -373,7 +376,7 @@ export const DesktopBillingView: React.FC<{
     setQuickRate('');
     setQuickQty('1');
     setQuickWarranty('0');
-    setPaidInput('');
+    setPartialPaidInput('');
     setFormErrorMsg('');
     setShowQuickAdd(false);
   };
@@ -402,8 +405,15 @@ export const DesktopBillingView: React.FC<{
   );
 
   const grandTotalPaise = Math.round(grandTotalRupees * 100);
-  const paidRupees =
-    paidInput === '' ? grandTotalRupees : Math.max(0, Number(paidInput) || 0);
+
+  // Full payment -> always grandTotalRupees; Partial payment -> editable from 0 to grandTotalRupees
+  const paidRupees = useMemo(() => {
+    if (paymentPlan === 'full') return grandTotalRupees;
+    const parsed = Number(partialPaidInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    return Math.min(grandTotalRupees, Math.round(parsed * 100) / 100);
+  }, [paymentPlan, partialPaidInput, grandTotalRupees]);
+
   const remainingRupees = Math.max(
     0,
     Math.round((grandTotalRupees - paidRupees) * 100) / 100
@@ -411,12 +421,35 @@ export const DesktopBillingView: React.FC<{
   const rateDiffRupees =
     Math.round((grandTotalRupees - baseSubtotalRupees) * 100) / 100;
 
+  const handleSelectPaymentPlan = (nextPlan: PaymentPlanType) => {
+    setFormErrorMsg('');
+    setPaymentPlan(nextPlan);
+    if (nextPlan === 'partial' && partialPaidInput === '') {
+      setPartialPaidInput('');
+    }
+  };
+
+  const handlePartialInputChange = (txt: string) => {
+    const cleaned = txt.replace(/[^0-9.]/g, '');
+    setFormErrorMsg('');
+    if (!cleaned) {
+      setPartialPaidInput('');
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && parsed > grandTotalRupees) {
+      setPartialPaidInput(String(Math.round(grandTotalRupees * 100) / 100));
+      return;
+    }
+    setPartialPaidInput(cleaned);
+  };
+
   const paymentStatusText =
-    remainingRupees <= 0
-      ? t('Paid in Full', 'पूरा भुगतान')
+    paymentPlan === 'full' || remainingRupees <= 0
+      ? t('Full Payment', 'पूरा भुगतान')
       : paidRupees > 0
       ? t('Partial Payment', 'आंशिक भुगतान')
-      : t('Unpaid / Due', 'बकाया');
+      : t('Partial Payment (₹0 Paid)', 'आंशिक भुगतान (₹0 जमा)');
 
   const handleProceedToStep2 = () => {
     if (cartLines.length === 0) {
@@ -431,7 +464,6 @@ export const DesktopBillingView: React.FC<{
     setCurrentStep(2);
   };
 
-  // Step A: Validate & open Pre-Bill Product Confirmation Modal
   const handleOpenBillReview = () => {
     if (isSubmittingBill || cartLines.length === 0) return;
 
@@ -449,17 +481,34 @@ export const DesktopBillingView: React.FC<{
       return;
     }
 
+    if (paymentPlan === 'partial') {
+      const val = Number(partialPaidInput);
+      if (
+        partialPaidInput !== '' &&
+        (!Number.isFinite(val) || val < 0 || val > grandTotalRupees)
+      ) {
+        showNotice(
+          t('Invalid Partial Amount', 'गलत आंशिक राशि'),
+          t(
+            `Enter a partial amount between ₹0 and ₹${grandTotalRupees.toLocaleString('en-IN')}.`,
+            `₹0 से ₹${grandTotalRupees.toLocaleString('en-IN')} के बीच आंशिक राशि दर्ज करें।`
+          )
+        );
+        return;
+      }
+    }
+
     setFormErrorMsg('');
     setShowReviewModal(true);
   };
 
-  // Step B: Final Bill Generation after owner confirms products & details
   const handleExecuteConfirmedBill = () => {
     if (isSubmittingBill || cartLines.length === 0) return;
 
     const cleanName = custName.trim();
     const cleanPhone = custPhone.replace(/\D/g, '');
     const cleanAddress = custAddress.trim();
+    const planLabel = paymentPlan === 'partial' ? 'Partial' : 'Full';
 
     setIsSubmittingBill(true);
 
@@ -476,7 +525,10 @@ export const DesktopBillingView: React.FC<{
         const lineRate = getLineRateNum(ln);
         const lineWar = getLineWarrantyNum(ln);
         const lineTotal = ln.qty * lineRate;
-        const linePaid = Math.min(lineTotal, Math.max(0, remainingPaid));
+        const linePaid =
+          paymentPlan === 'full'
+            ? lineTotal
+            : Math.min(lineTotal, Math.max(0, remainingPaid));
         remainingPaid = Math.max(0, remainingPaid - linePaid);
 
         const res =
@@ -486,6 +538,7 @@ export const DesktopBillingView: React.FC<{
                 qty: ln.qty,
                 sellRateRupees: lineRate,
                 paidRupees: linePaid,
+                paymentType: paymentPlan === 'partial' && linePaid < lineTotal ? 'Partial' : planLabel,
                 paymentMode,
                 billDateInput: billDate,
                 customerName: cleanName,
@@ -506,11 +559,17 @@ export const DesktopBillingView: React.FC<{
         }
 
         if (res && res.bill) {
+          const formattedNo = `${(billPrefix || 'BILL').trim()}-${String(
+            res.bill.billNo || Date.now().toString().slice(-5)
+          ).replace(/^[A-Z]+-/, '')}`;
           lastCreatedBill = {
             ...res.bill,
-            billNo: `${(billPrefix || 'BILL').trim()}-${String(
-              res.bill.billNo || Date.now().toString().slice(-5)
-            ).replace(/^[A-Z]+-/, '')}`,
+            billNo: formattedNo,
+            customerName: cleanName,
+            customerPhone: cleanPhone,
+            customerAddress: cleanAddress,
+            paidPaise: Math.round(linePaid * 100),
+            paymentType: paymentPlan === 'partial' && linePaid < lineTotal ? 'Partial' : 'Full',
           };
         }
       }
@@ -526,6 +585,7 @@ export const DesktopBillingView: React.FC<{
         totalPaise: grandTotalPaise,
         paidPaise: Math.round(paidRupees * 100),
         paymentMode,
+        paymentType: paymentPlan === 'partial' ? 'Partial' : 'Full',
         billDate,
         warrantyMonths: Math.max(0, ...cartLines.map(getLineWarrantyNum)),
       };
@@ -1270,10 +1330,10 @@ export const DesktopBillingView: React.FC<{
         </View>
       )}
 
-      {/* ================= SCREEN TWO: CUSTOMER + PAYMENT + SUMMARY ATTACHED (60% / 40%) ================= */}
+      {/* ================= SCREEN TWO: CUSTOMER + FULL/PARTIAL PAYMENT + SUMMARY (60% / 40%) ================= */}
       {currentStep === 2 && (
         <View style={styles.stepTwoColumns}>
-          {/* Left (~60%): Customer Details, Payment & Attached Bill Summary */}
+          {/* Left (~60%): Customer Details, Full/Partial Payment & Attached Bill Summary */}
           <View
             style={[
               styles.customerColumn,
@@ -1558,7 +1618,62 @@ export const DesktopBillingView: React.FC<{
                 </View>
               )}
 
-              {/* Payment Mode Segmented Buttons + Paid Amount */}
+              {/* Full Payment (Default) vs Partial Payment (Editable) */}
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
+                  {t('Payment Option', 'भुगतान विकल्प')}
+                </Text>
+                <View
+                  style={[
+                    styles.segmentedWrap,
+                    { backgroundColor: palette.cardSub, borderColor: palette.border },
+                  ]}
+                >
+                  <TouchableOpacity
+                    style={[
+                      styles.segmentBtn,
+                      {
+                        backgroundColor:
+                          paymentPlan === 'full' ? palette.blue : 'transparent',
+                      },
+                    ]}
+                    onPress={() => handleSelectPaymentPlan('full')}
+                  >
+                    <Text
+                      style={{
+                        color: paymentPlan === 'full' ? '#FFFFFF' : palette.text,
+                        fontSize: 13,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {t('Full Payment', 'पूरा भुगतान')}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.segmentBtn,
+                      {
+                        backgroundColor:
+                          paymentPlan === 'partial' ? palette.orange : 'transparent',
+                      },
+                    ]}
+                    onPress={() => handleSelectPaymentPlan('partial')}
+                  >
+                    <Text
+                      style={{
+                        color: paymentPlan === 'partial' ? '#FFFFFF' : palette.text,
+                        fontSize: 13,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {t('Partial Payment', 'आंशिक भुगतान')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Payment Mode Segmented Buttons + Paid Amount (Locked in Full, Editable in Partial) */}
               <View style={styles.twoColFields}>
                 <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
                   <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
@@ -1610,19 +1725,51 @@ export const DesktopBillingView: React.FC<{
 
                 <View style={{ flex: 1, minWidth: 210, gap: 6 }}>
                   <Text style={[styles.secondaryLabel, { color: palette.text, fontWeight: '600' }]}>
-                    {t('Paid Amount (₹)', 'जमा राशि (₹)')}
+                    {paymentPlan === 'full'
+                      ? t('Paid Amount (Full)', 'जमा राशि (पूरा)')
+                      : t('Partial Paid Amount (₹)', 'आंशिक जमा राशि (₹)')}
                   </Text>
-                  <TextInput
-                    style={[
-                      styles.inputBase,
-                      { backgroundColor: palette.cardSub, borderColor: palette.border, color: palette.text },
-                    ]}
-                    keyboardType="numeric"
-                    placeholder={String(Math.round(grandTotalRupees))}
-                    placeholderTextColor={palette.muted}
-                    value={paidInput}
-                    onChangeText={setPaidInput}
-                  />
+
+                  {paymentPlan === 'full' ? (
+                    <View
+                      style={[
+                        styles.inputBase,
+                        styles.lockedAmountBox,
+                        {
+                          backgroundColor: palette.greenTint,
+                          borderColor: palette.green,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: palette.green,
+                          fontSize: 14.5,
+                          fontWeight: '700',
+                        }}
+                      >
+                        ₹{grandTotalRupees.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  ) : (
+                    <TextInput
+                      style={[
+                        styles.inputBase,
+                        {
+                          backgroundColor: palette.card,
+                          borderColor: palette.orange,
+                          color: palette.text,
+                          fontWeight: '700',
+                        },
+                      ]}
+                      editable
+                      keyboardType="numeric"
+                      placeholder={`Enter ₹ (0 – ${Math.round(grandTotalRupees)})`}
+                      placeholderTextColor={palette.muted}
+                      value={partialPaidInput}
+                      onChangeText={handlePartialInputChange}
+                    />
+                  )}
                 </View>
               </View>
 
@@ -1634,7 +1781,7 @@ export const DesktopBillingView: React.FC<{
                     backgroundColor:
                       remainingRupees > 0 ? palette.cardSub : palette.greenTint,
                     borderColor:
-                      remainingRupees > 0 ? palette.border : palette.green,
+                      remainingRupees > 0 ? palette.orange : palette.green,
                   },
                 ]}
               >
@@ -2013,12 +2160,27 @@ export const DesktopBillingView: React.FC<{
                 </Text>
               </View>
 
+              {!!custAddress.trim() && (
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Address', 'पता')}
+                  </Text>
+                  <Text style={[styles.bodyBold, { color: palette.text }]}>
+                    {custAddress.trim()}
+                  </Text>
+                </View>
+              )}
+
               <View style={styles.summaryRow}>
                 <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
                   {t('Payment', 'भुगतान')}
                 </Text>
                 <Text style={[styles.bodyBold, { color: palette.text }]}>
-                  {paymentMode} • {t('Paid:', 'जमा:')} ₹{paidRupees.toLocaleString('en-IN')}
+                  {paymentPlan === 'partial'
+                    ? t('Partial Payment', 'आंशिक भुगतान')
+                    : t('Full Payment', 'पूरा भुगतान')}{' '}
+                  ({paymentMode}) • {t('Paid:', 'जमा:')} ₹{paidRupees.toLocaleString('en-IN')} •{' '}
+                  {t('Due:', 'बाकी:')} ₹{remainingRupees.toLocaleString('en-IN')}
                 </Text>
               </View>
 
@@ -2125,6 +2287,17 @@ export const DesktopBillingView: React.FC<{
                 </Text>
               </View>
 
+              {!!confirmedBill?.customerAddress && (
+                <View style={styles.summaryRow}>
+                  <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
+                    {t('Address', 'पता')}
+                  </Text>
+                  <Text style={[styles.bodyBold, { color: palette.text }]}>
+                    {confirmedBill.customerAddress}
+                  </Text>
+                </View>
+              )}
+
               <View style={styles.summaryRow}>
                 <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
                   {t('Items', 'सामान')}
@@ -2136,10 +2309,14 @@ export const DesktopBillingView: React.FC<{
 
               <View style={styles.summaryRow}>
                 <Text style={[styles.secondaryLabel, { color: palette.muted }]}>
-                  {t('Payment Mode', 'भुगतान')}
+                  {t('Payment', 'भुगतान')}
                 </Text>
                 <Text style={[styles.bodyBold, { color: palette.text }]}>
-                  {confirmedBill?.paymentMode}
+                  {confirmedBill?.paymentType === 'Partial'
+                    ? t('Partial', 'आंशिक')
+                    : t('Full', 'पूरा')}{' '}
+                  ({confirmedBill?.paymentMode}) • {t('Paid:', 'जमा:')}{' '}
+                  {formatINR(confirmedBill?.paidPaise || 0)}
                 </Text>
               </View>
 
@@ -2279,7 +2456,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Stepper
   stepperBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2313,7 +2489,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
   },
 
-  // Step 1: 65% / 35%
   stepOneColumns: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -2426,7 +2601,6 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
 
-  // Cart Queue
   clearCartBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2494,7 +2668,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  // Step 2: 60% / 40%
   stepTwoColumns: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -2547,6 +2720,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 12,
     fontSize: 14,
+  },
+  lockedAmountBox: {
+    justifyContent: 'center',
   },
   calendarBtn: {
     width: 44,
@@ -2680,7 +2856,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  // Confirmation & Pre-Bill Review Modals
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.55)',

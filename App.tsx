@@ -20,14 +20,22 @@ const MainApp = () => {
   const { width } = useWindowDimensions();
   const isDesktopOwner = width >= 900;
 
-  const handleOpenOwner = () => {
+  const setAppRoute = (nextRoute: string) => {
     if (typeof themeCtx?.setRoute === 'function') {
-      themeCtx.setRoute('owner_login');
+      themeCtx.setRoute(nextRoute);
     } else if (typeof themeCtx?.navigate === 'function') {
-      themeCtx.navigate('owner_login');
+      themeCtx.navigate(nextRoute);
     } else if (typeof themeCtx?.setActiveRoute === 'function') {
-      themeCtx.setActiveRoute('owner_login');
+      themeCtx.setActiveRoute(nextRoute);
     }
+  };
+
+  const handleOpenOwner = () => {
+    setAppRoute('owner_login');
+  };
+
+  const handleExitToCustomer = () => {
+    setAppRoute('customer');
   };
 
   const renderOwnerScreen = () => {
@@ -35,7 +43,7 @@ const MainApp = () => {
       return <DesktopBillingPage />;
     }
 
-    return <MobileOwnerShell />;
+    return <MobileOwnerShell onExitToCustomer={handleExitToCustomer} />;
   };
 
   return (

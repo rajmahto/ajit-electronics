@@ -52,23 +52,31 @@ export const CustomerMobileDock: React.FC<Props> = ({
     Platform.OS === 'web'
       ? ({
           position: 'fixed',
-          left: 16,
-          right: 16,
+          left: 14,
+          right: 14,
           bottom: bottomOffset,
-          backdropFilter: 'blur(20px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+          zIndex: 60,
         } as unknown as ViewStyle)
       : { bottom: bottomOffset };
+
+  const webPillGlass: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          backdropFilter: 'blur(20px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(165%)',
+        } as unknown as ViewStyle)
+      : {};
 
   return (
     <View pointerEvents="box-none" style={[styles.outer, webGlass]}>
       <View
         style={[
           styles.pill,
+          webPillGlass,
           {
             backgroundColor: isDark
-              ? 'rgba(17, 24, 39, 0.85)'
-              : 'rgba(255, 255, 255, 0.88)',
+              ? 'rgba(17, 24, 39, 0.66)'
+              : 'rgba(255, 255, 255, 0.72)',
             borderColor: colors.border,
           },
         ]}
@@ -131,7 +139,7 @@ const styles = StyleSheet.create({
         shadowRadius: 24,
       },
       android: { elevation: 6 },
-      default: { boxShadow: '0 10px 30px -5px rgba(15, 23, 42, 0.12)' },
+      default: { boxShadow: '0 10px 30px -5px rgba(15, 23, 42, 0.14)' },
     }),
   },
   item: {

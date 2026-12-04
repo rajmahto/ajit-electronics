@@ -40,23 +40,32 @@ export const GlassDock: React.FC<GlassDockProps> = ({
     { key: 'more', en: 'More', hi: 'और', Icon: Menu },
   ];
 
+  const bottomOffset = Math.max(insets.bottom + 8, 18);
+
+  const webWrapStyle: ViewStyle =
+    Platform.OS === 'web'
+      ? ({
+          position: 'fixed',
+          left: 20,
+          right: 20,
+          bottom: bottomOffset,
+          paddingBottom: 0,
+          zIndex: 60,
+        } as unknown as ViewStyle)
+      : { paddingBottom: bottomOffset };
+
   const webBackdrop: ViewStyle =
     Platform.OS === 'web'
       ? ({
-          backdropFilter: 'blur(20px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(160%)',
+          backdropFilter: 'blur(20px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(165%)',
         } as ViewStyle)
       : {};
 
   return (
     <View
       pointerEvents="box-none"
-      style={[
-        styles.wrap,
-        {
-          paddingBottom: Math.max(insets.bottom + 8, 18),
-        },
-      ]}
+      style={[styles.wrap, webWrapStyle]}
     >
       <View
         style={[
@@ -70,7 +79,7 @@ export const GlassDock: React.FC<GlassDockProps> = ({
           },
         ]}
       >
-        {(Platform.OS === 'ios' || Platform.OS === 'android') && (
+        {Platform.OS === 'ios' && (
           <BlurView
             intensity={glass.blurIntensity}
             tint={glass.blurTint}
@@ -126,7 +135,7 @@ const styles = StyleSheet.create({
     right: 20,
     bottom: 0,
     alignItems: 'center',
-    zIndex: 40,
+    zIndex: 50,
   },
   dock: {
     width: '100%',

@@ -198,12 +198,15 @@ export const DesktopRequestPage: React.FC<Props> = ({
 
     try {
       if (typeof repairCtx?.addTicket === 'function') {
-        await repairCtx.addTicket(ticket);
-      } else if (typeof repairCtx?.createTicket === 'function') {
-        await repairCtx.createTicket(ticket);
+        await repairCtx.addTicket({
+          ...ticket,
+          repairId: tokenId,
+          source: 'Online',
+          rateAmount: 350,
+        });
       }
     } catch {
-      // Fallback UI update still preserves generated token
+      // Preserve generated token in UI
     }
 
     setGeneratedToken(tokenId);
@@ -227,14 +230,13 @@ export const DesktopRequestPage: React.FC<Props> = ({
           </Text>
           <Text style={[styles.subtitle, { color: colors.textMuted }]}>
             {t(
-              'Pre-register your fan, pump, or appliance with a mandatory photo — no customer login required.',
-              'फोटो के साथ पंखा, पंप या उपकरण का टोकन बनाएं — बिना लॉगिन के।'
+              'Pre-register your fan, pump, or appliance with a mandatory photo — synced directly with our shop desk.',
+              'फोटो के साथ पंखा, पंप या उपकरण का टोकन बनाएं — सीधे दुकान डेस्क से सिंक होगा।'
             )}
           </Text>
         </View>
 
         <View style={styles.columnsRow}>
-          {/* Left Form Column */}
           <View
             style={[
               styles.formCard,
@@ -244,7 +246,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               },
             ]}
           >
-            {/* Category Selector */}
             <View style={styles.fieldBlock}>
               <Text style={[styles.label, { color: colors.text }]}>
                 {t('Item Category', 'सामान की कैटेगरी')}
@@ -288,7 +289,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               </View>
             </View>
 
-            {/* Brand & Model */}
             <View style={styles.fieldBlock}>
               <Text style={[styles.label, { color: colors.text }]}>
                 {t('Brand & Model', 'ब्रांड और मॉडल')}
@@ -312,7 +312,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               />
             </View>
 
-            {/* Quick Fault Tags */}
             <View style={styles.fieldBlock}>
               <Text style={[styles.label, { color: colors.text }]}>
                 {t('Quick Fault Tags', 'सामान्य समस्या टैग')}
@@ -359,7 +358,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               </View>
             </View>
 
-            {/* Problem Notes */}
             <View style={styles.fieldBlock}>
               <Text style={[styles.label, { color: colors.text }]}>
                 {t('Problem Notes', 'समस्या का विवरण')}
@@ -385,7 +383,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               />
             </View>
 
-            {/* Name & Phone */}
             <View style={styles.twoCol}>
               <View style={[styles.fieldBlock, { flex: 1 }]}>
                 <Text style={[styles.label, { color: colors.text }]}>
@@ -449,7 +446,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
             </TouchableOpacity>
           </View>
 
-          {/* Right Column: Mandatory Photo + Token Card */}
           <View style={styles.rightColumn}>
             <View
               style={[
@@ -566,7 +562,6 @@ export const DesktopRequestPage: React.FC<Props> = ({
               </View>
             </View>
 
-            {/* Generated Token Card */}
             {Boolean(generatedToken) && (
               <View
                 style={[
@@ -589,8 +584,8 @@ export const DesktopRequestPage: React.FC<Props> = ({
 
                 <Text style={[styles.tokenNote, { color: colors.textMuted }]}>
                   {t(
-                    `Token ${generatedToken} is ready. You can view new part updates and negotiate rates in Track.`,
-                    `टोकन ${generatedToken} बन गया है। नए पार्ट और रेट नेगोशिएशन के लिए Track पर जाएं।`
+                    `Token ${generatedToken} is synced. You can view new part updates and negotiate rates in Track.`,
+                    `टोकन ${generatedToken} सिंक हो गया है। नए पार्ट और रेट नेगोशिएशन के लिए Track पर जाएं।`
                   )}
                 </Text>
 
@@ -668,7 +663,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   catGrid: {
     flexDirection: 'row',
@@ -754,7 +749,7 @@ const styles = StyleSheet.create({
   submitBtnText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   sideHeader: {
     flexDirection: 'row',
@@ -764,7 +759,7 @@ const styles = StyleSheet.create({
   },
   sideTitle: {
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   reqBadge: {
     backgroundColor: '#E0E7FF',
@@ -775,7 +770,7 @@ const styles = StyleSheet.create({
   reqText: {
     color: '#1E3A8A',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   uploadBox: {
     borderWidth: 1,
@@ -821,7 +816,7 @@ const styles = StyleSheet.create({
   attachedOk: {
     color: '#15803D',
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
     marginTop: 2,
   },
   uploadHint: {
@@ -840,13 +835,13 @@ const styles = StyleSheet.create({
   tokenReadyText: {
     color: '#166534',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   tokenCode: {
     backgroundColor: '#E0E7FF',
     color: '#1E3A8A',
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 999,
@@ -867,6 +862,6 @@ const styles = StyleSheet.create({
   },
   trackCtaText: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

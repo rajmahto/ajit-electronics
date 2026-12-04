@@ -23,11 +23,7 @@ import { BUSINESS_CONFIG } from '../../config/business.config';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 
-interface Props {
-  onOpenOwner?: () => void;
-}
-
-export const DesktopShopPage: React.FC<Props> = () => {
+export const DesktopShopPage: React.FC = () => {
   const { t } = useLanguage();
   const { colors, theme, isShopOpen } = useTheme() as any;
   const isDark = theme === 'dark';
@@ -107,7 +103,6 @@ export const DesktopShopPage: React.FC<Props> = () => {
         </View>
 
         <View style={styles.columnsRow}>
-          {/* Left Card: Shop Address, Hours & WhatsApp */}
           <View
             style={[
               styles.mainCard,
@@ -207,7 +202,6 @@ export const DesktopShopPage: React.FC<Props> = () => {
             </TouchableOpacity>
           </View>
 
-          {/* Right Column: Google Maps & Reviews + Social Media */}
           <View style={styles.sideCol}>
             <View
               style={[
@@ -402,7 +396,7 @@ const styles = StyleSheet.create({
   },
   openText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   infoGrid: {
     flexDirection: 'row',
@@ -425,7 +419,7 @@ const styles = StyleSheet.create({
   },
   infoLabel: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   infoVal: {
     fontSize: 13.5,
@@ -445,7 +439,7 @@ const styles = StyleSheet.create({
   waCtaText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   sideCard: {
     borderRadius: 20,
@@ -461,7 +455,7 @@ const styles = StyleSheet.create({
   },
   sideTitle: {
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   ratingBadge: {
     backgroundColor: '#FEF3C7',
@@ -472,7 +466,7 @@ const styles = StyleSheet.create({
   ratingBadgeText: {
     color: '#92400E',
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   twoBtns: {
     flexDirection: 'row',

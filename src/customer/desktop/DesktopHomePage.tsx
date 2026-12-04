@@ -17,12 +17,14 @@ import {
   Fan,
   MessageCircle,
   PlugZap,
+  ShieldCheck,
   ShoppingBag,
   Ticket,
   Wrench,
 } from 'lucide-react-native';
 import { BUSINESS_CONFIG } from '../../config/business.config';
 import { STORE_PRODUCTS } from '../../config/products.data';
+import { useInventory } from '../../context/InventoryContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import type { DesktopTabKey, RepairCategoryKey } from './types/desktop.types';
@@ -36,44 +38,50 @@ interface Props {
 
 const SLIDES = [
   {
+    badgeEn: 'SAME-DAY COUNTER SERVICE',
+    badgeHi: 'उसी दिन काउंटर रिपेयर',
     headlineEn: 'Same-day fan, pump & appliance repair.',
     headlineHi: 'उसी दिन पंखा, पंप और उपकरण रिपेयर सेवा।',
     sublineEn:
-      'Walk in at our shop or generate a repair token online with a photo — no login required.',
+      'Walk in at our shop or generate a repair token online with a photo — track parts and negotiate rates live.',
     sublineHi:
-      'दुकान आएं या फोटो के साथ ऑनलाइन रिपेयर टोकन बनाएं — बिना लॉगिन के।',
-    captionTitleEn: 'Genuine Spares & Winding',
+      'दुकान आएं या फोटो के साथ ऑनलाइन रिपेयर टोकन बनाएं — नए पार्ट व रेट पर लाइव बात करें।',
+    captionTitleEn: 'Genuine Spares & Copper Winding',
     captionTitleHi: 'असली पार्ट्स व कॉपर वाइंडिंग',
-    captionSubEn: 'Copper rewinding, capacitors & pump seals',
-    captionSubHi: 'कॉपर वाइंडिंग, कैपेसिटर व पंप सील',
+    captionSubEn: 'Capacitors, bearings, pump seals & rewinding',
+    captionSubHi: 'कैपेसिटर, बेयरिंग, पंप सील व वाइंडिंग',
     imageUri:
       'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1000&q=80',
   },
   {
+    badgeEn: 'VERIFIED STORE STOCK',
+    badgeHi: 'भरोसेमंद स्टोर स्टॉक',
     headlineEn: '100% Genuine electronics & spare parts.',
     headlineHi: '100% असली इलेक्ट्रॉनिक्स सामान और पार्ट्स।',
     sublineEn:
-      'Fans, water pumps, kitchen appliances, wires and spares in stock — enquire on WhatsApp.',
+      'Fans, water pumps, switches, LED lights and electrical spares at honest local shop rates.',
     sublineHi:
-      'पंखे, वाटर पंप, किचन उपकरण और स्पेयर पार्ट्स उपलब्ध — WhatsApp पर पूछें।',
-    captionTitleEn: 'Ready Store Stock',
-    captionTitleHi: 'स्टोर में तैयार स्टॉक',
-    captionSubEn: 'Verified brands with transparent store rates',
-    captionSubHi: 'भरोसेमंद ब्रांड व स्पष्ट स्टोर रेट',
+      'पंखे, वाटर पंप, स्विच, LED लाइट्स और स्पेयर पार्ट्स सही दुकान रेट पर।',
+    captionTitleEn: 'Ready Counter Stock',
+    captionTitleHi: 'दुकान में तैयार स्टॉक',
+    captionSubEn: 'Direct WhatsApp enquiry for today’s availability',
+    captionSubHi: 'आज के स्टॉक व रेट के लिए सीधा WhatsApp',
     imageUri:
       'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1000&q=80',
   },
   {
+    badgeEn: 'TRANSPARENT TRACKING',
+    badgeHi: 'स्पष्ट रिपेयर ट्रैकिंग',
     headlineEn: 'New part alerts & rate negotiation.',
     headlineHi: 'नए पार्ट की सूचना और रेट नेगोशिएशन।',
     sublineEn:
-      'Track your token online, see new parts added, and negotiate or confirm rates directly.',
+      'See every part added by the technician, propose your rate in ₹, and confirm before work finishes.',
     sublineHi:
-      'अपना टोकन ट्रैक करें, नए पार्ट देखें और रेट पर बातचीत या पुष्टि करें।',
-    captionTitleEn: 'Transparent Repair Tracking',
-    captionTitleHi: 'स्पष्ट रिपेयर ट्रैकिंग',
-    captionSubEn: 'Live status, attached photo & rate approval',
-    captionSubHi: 'लाइव स्टेटस, फोटो व रेट पुष्टि',
+      'जोड़ा गया पार्ट देखें, अपना रेट (₹) बताएं और काम पूरा होने से पहले रेट पक्का करें।',
+    captionTitleEn: 'Live Token & Rate Sync',
+    captionTitleHi: 'लाइव टोकन व रेट सिंक',
+    captionSubEn: 'Synced directly with our repair counter desk',
+    captionSubHi: 'हमारे रिपेयर काउंटर से सीधा जुड़ा',
     imageUri:
       'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=1000&q=80',
   },
@@ -82,6 +90,7 @@ const SLIDES = [
 export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
   const { t } = useLanguage();
   const { colors, theme } = useTheme();
+  const invCtx = (typeof useInventory === 'function' ? useInventory() : {}) as any;
   const isDark = theme === 'dark';
 
   const [slideIdx, setSlideIdx] = useState(0);
@@ -90,7 +99,7 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
   useEffect(() => {
     const timer = setInterval(() => {
       changeSlide((slideIdx + 1) % SLIDES.length);
-    }, 3600);
+    }, 4200);
     return () => clearInterval(timer);
   }, [slideIdx]);
 
@@ -172,9 +181,16 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
   );
 
   const featuredProducts = useMemo(() => {
-    const list = Array.isArray(STORE_PRODUCTS) ? STORE_PRODUCTS : [];
-    return list.filter((p: any) => p?.publicVisibility !== false).slice(0, 4);
-  }, []);
+    const sourceList =
+      Array.isArray(invCtx?.items) && invCtx.items.length > 0
+        ? invCtx.items
+        : Array.isArray(STORE_PRODUCTS)
+        ? STORE_PRODUCTS
+        : [];
+    return sourceList
+      .filter((p: any) => p?.publicVisibility !== false)
+      .slice(0, 4);
+  }, [invCtx?.items]);
 
   const currentSlide = SLIDES[slideIdx];
 
@@ -196,6 +212,26 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
           ]}
         >
           <View style={styles.heroLeft}>
+            <View
+              style={[
+                styles.heroEyebrow,
+                { backgroundColor: isDark ? '#1E3A8A' : '#E0E7FF' },
+              ]}
+            >
+              <ShieldCheck
+                size={14}
+                color={isDark ? '#DBEAFE' : '#1E3A8A'}
+              />
+              <Text
+                style={[
+                  styles.heroEyebrowText,
+                  { color: isDark ? '#DBEAFE' : '#1E3A8A' },
+                ]}
+              >
+                {t(currentSlide.badgeEn, currentSlide.badgeHi)}
+              </Text>
+            </View>
+
             <Animated.View style={{ opacity: fadeAnim }}>
               <Text style={[styles.heroHeadline, { color: colors.text }]}>
                 {t(currentSlide.headlineEn, currentSlide.headlineHi)}
@@ -213,7 +249,7 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
               >
                 <ShoppingBag size={16} color="#FFFFFF" />
                 <Text style={styles.primaryPillText}>
-                  {t('Products', 'प्रोडक्ट्स')}
+                  {t('Browse Products', 'सामान देखें')}
                 </Text>
                 <ArrowRight size={16} color="#FFFFFF" />
               </TouchableOpacity>
@@ -273,8 +309,8 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
                 styles.heroCaptionCard,
                 {
                   backgroundColor: isDark
-                    ? 'rgba(15, 23, 42, 0.88)'
-                    : 'rgba(255, 255, 255, 0.90)',
+                    ? 'rgba(15, 23, 42, 0.90)'
+                    : 'rgba(255, 255, 255, 0.92)',
                   borderColor: colors.border,
                 },
               ]}
@@ -314,7 +350,7 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
             </Text>
             <TouchableOpacity onPress={() => onNavigateTab('repair')}>
               <Text style={styles.sectionLink}>
-                {t('Book Repair Token →', 'रिपेयर टोकन बुक करें →')}
+                {t('Generate Token →', 'टोकन बनाएं →')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -357,7 +393,7 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
           </View>
         </View>
 
-        {/* Compact Featured in Store */}
+        {/* Featured in Store (Synced with Inventory) */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeader}>
             <Text style={[styles.sectionTitle, { color: colors.text }]}>
@@ -383,10 +419,16 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
           >
             {featuredProducts.map((prod: any, index: number) => {
               const price =
-                typeof prod?.pricePaise === 'number'
+                typeof prod?.sellPricePaise === 'number'
+                  ? Math.round(prod.sellPricePaise / 100)
+                  : typeof prod?.pricePaise === 'number'
                   ? Math.round(prod.pricePaise / 100)
                   : Number(prod?.priceRupees || prod?.price || 0);
               const thumb = prod?.imageUri || prod?.frontImageUri || '';
+              const stockCount =
+                typeof prod?.currentStock === 'number'
+                  ? prod.currentStock
+                  : null;
 
               return (
                 <View
@@ -422,7 +464,15 @@ export const DesktopHomePage: React.FC<Props> = ({ onNavigateTab }) => {
                       <Text
                         style={[styles.featuredMeta, { color: colors.textMuted }]}
                       >
-                        {[prod?.brand, prod?.category]
+                        {[
+                          prod?.brand,
+                          prod?.customCategory || prod?.category,
+                          stockCount !== null
+                            ? stockCount > 0
+                              ? `${stockCount} ${prod?.unit || 'pc'} in stock`
+                              : 'Out of stock'
+                            : null,
+                        ]
                           .filter(Boolean)
                           .join(' · ')}
                       </Text>
@@ -492,10 +542,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 32,
+    flexWrap: 'wrap',
   },
   heroLeft: {
     flex: 1,
-    gap: 20,
+    minWidth: 360,
+    gap: 18,
+  },
+  heroEyebrow: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  heroEyebrowText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   heroHeadline: {
     fontSize: 34,
@@ -553,7 +619,8 @@ const styles = StyleSheet.create({
   },
   heroRight: {
     flex: 1,
-    height: 340,
+    minWidth: 340,
+    height: 350,
     borderRadius: 18,
     overflow: 'hidden',
     position: 'relative',
@@ -579,7 +646,7 @@ const styles = StyleSheet.create({
   },
   captionTitle: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   captionSub: {
     fontSize: 12,
@@ -592,7 +659,7 @@ const styles = StyleSheet.create({
   },
   estText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   sectionBlock: {
     gap: 16,
@@ -633,7 +700,7 @@ const styles = StyleSheet.create({
   },
   quickTitle: {
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   quickDesc: {
     fontSize: 13.5,
@@ -651,12 +718,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 16,
+    flexWrap: 'wrap',
   },
   featuredLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
     flex: 1,
+    minWidth: 260,
   },
   featuredThumb: {
     width: 56,
@@ -673,7 +742,7 @@ const styles = StyleSheet.create({
   },
   featuredName: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     marginTop: 2,
   },
   featuredRight: {
@@ -683,7 +752,7 @@ const styles = StyleSheet.create({
   },
   featuredPrice: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   enquireBtn: {
     flexDirection: 'row',

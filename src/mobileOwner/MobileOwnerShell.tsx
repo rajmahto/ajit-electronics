@@ -12,7 +12,15 @@ import { MobileBillingModule } from './screens/billing/MobileBillingModule';
 import { MobileStockModule } from './screens/stock/MobileStockModule';
 import { MobileMoreModule } from './screens/more/MobileMoreModule';
 
-export const MobileOwnerShell: React.FC = () => {
+interface Props {
+  onExitToCustomer?: () => void;
+  onLockDesk?: () => void;
+}
+
+export const MobileOwnerShell: React.FC<Props> = ({
+  onExitToCustomer,
+  onLockDesk,
+}) => {
   const { theme, accentColor } = useTheme();
   const [activeTab, setActiveTab] = useState<PrimaryMobileTab>('dashboard');
 
@@ -45,6 +53,16 @@ export const MobileOwnerShell: React.FC = () => {
     setActiveTab(tab);
   };
 
+  const handleDeskLockAndReturn = () => {
+    setActiveTab('dashboard');
+    if (typeof onLockDesk === 'function') {
+      onLockDesk();
+    }
+    if (typeof onExitToCustomer === 'function') {
+      onExitToCustomer();
+    }
+  };
+
   const webShellStyle: ViewStyle =
     Platform.OS === 'web'
       ? ({
@@ -71,7 +89,12 @@ export const MobileOwnerShell: React.FC = () => {
 
         {activeTab === 'stock' && <MobileStockModule tokens={tokens} />}
 
-        {activeTab === 'more' && <MobileMoreModule tokens={tokens} />}
+        {activeTab === 'more' && (
+          <MobileMoreModule
+            tokens={tokens}
+            onLockDesk={handleDeskLockAndReturn}
+          />
+        )}
       </View>
 
       <FloatingGlassDock

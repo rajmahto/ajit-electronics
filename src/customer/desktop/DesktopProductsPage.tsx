@@ -13,6 +13,7 @@ import {
 import { MessageCircle, Search, Wrench } from 'lucide-react-native';
 import { BUSINESS_CONFIG } from '../../config/business.config';
 import { STORE_PRODUCTS } from '../../config/products.data';
+import { useInventory } from '../../context/InventoryContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 
@@ -33,6 +34,7 @@ export const DesktopProductsPage: React.FC<Props> = ({
 }) => {
   const { t } = useLanguage();
   const { colors, theme } = useTheme();
+  const invCtx = (typeof useInventory === 'function' ? useInventory() : {}) as any;
   const isDark = theme === 'dark';
 
   const [category, setCategory] = useState(initialCategory || 'all');
@@ -64,15 +66,26 @@ export const DesktopProductsPage: React.FC<Props> = ({
   };
 
   const products = useMemo(() => {
-    const list = Array.isArray(STORE_PRODUCTS) ? STORE_PRODUCTS : [];
+    const list =
+      Array.isArray(invCtx?.items) && invCtx.items.length > 0
+        ? invCtx.items
+        : Array.isArray(STORE_PRODUCTS)
+        ? STORE_PRODUCTS
+        : [];
     const activeCat = String(category || 'all').toLowerCase();
     const q = query.trim().toLowerCase();
 
     return list.filter((p: any) => {
       if (p?.publicVisibility === false) return false;
+      const catBlob = `${p?.category || ''} ${p?.customCategory || ''} ${p?.name || ''}`.toLowerCase();
       const catOk =
         activeCat === 'all' ||
-        (p?.category && String(p.category).toLowerCase().includes(activeCat));
+        (activeCat === 'others' &&
+          !catBlob.includes('fan') &&
+          !catBlob.includes('pump') &&
+          !catBlob.includes('appliance')) ||
+        catBlob.includes(activeCat);
+
       const qOk =
         !q ||
         String(p?.name || '').toLowerCase().includes(q) ||
@@ -80,7 +93,7 @@ export const DesktopProductsPage: React.FC<Props> = ({
         String(p?.description || '').toLowerCase().includes(q);
       return catOk && qOk;
     });
-  }, [category, query]);
+  }, [invCtx?.items, category, query]);
 
   return (
     <ScrollView
@@ -89,7 +102,6 @@ export const DesktopProductsPage: React.FC<Props> = ({
       showsVerticalScrollIndicator={false}
     >
       <View style={styles.maxContainer}>
-        {/* Header + Search + Category Chips */}
         <View style={styles.topSection}>
           <View style={styles.titleRow}>
             <View style={{ flex: 1 }}>
@@ -161,18 +173,27 @@ export const DesktopProductsPage: React.FC<Props> = ({
           </View>
         </View>
 
-        {/* Product Grid */}
         <View style={styles.grid}>
           {products.map((prod: any) => {
             const price =
-              typeof prod?.pricePaise === 'number'
+              typeof prod?.sellPricePaise === 'number'
+                ? Math.round(prod.sellPricePaise / 100)
+                : typeof prod?.pricePaise === 'number'
                 ? Math.round(prod.pricePaise / 100)
                 : Number(prod?.priceRupees || prod?.price || 0);
             const img = prod?.imageUri || prod?.frontImageUri || '';
+            const stockQty =
+              typeof prod?.currentStock === 'number' ? prod.currentStock : 1;
+            const inStock = stockQty > 0;
             const spec =
               prod?.subtitle ||
               prod?.description ||
-              [prod?.category, prod?.warranty].filter(Boolean).join(' · ') ||
+              [
+                prod?.quality,
+                prod?.warrantyMonths ? `${prod.warrantyMonths}M warranty` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') ||
               t('Available in store', 'स्टोर में उपलब्ध');
 
             return (
@@ -209,11 +230,30 @@ export const DesktopProductsPage: React.FC<Props> = ({
                       numberOfLines={1}
                       style={[styles.brandText, { color: colors.textMuted }]}
                     >
-                      {[prod?.brand, prod?.category].filter(Boolean).join(' · ')}
+                      {[
+                        prod?.brand,
+                        prod?.customCategory || prod?.category,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </Text>
-                    <View style={styles.stockTag}>
-                      <Text style={styles.stockTagText}>
-                        {t('In Stock', 'उपलब्ध')}
+                    <View
+                      style={[
+                        styles.stockTag,
+                        {
+                          backgroundColor: inStock ? '#DCFCE7' : '#FEF3C7',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.stockTagText,
+                          { color: inStock ? '#166534' : '#92400E' },
+                        ]}
+                      >
+                        {inStock
+                          ? t('In Stock', 'उपलब्ध')
+                          : t('Out of Stock', 'स्टॉक खत्म')}
                       </Text>
                     </View>
                   </View>
@@ -364,19 +404,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   stockTag: {
-    backgroundColor: '#DCFCE7',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
   },
   stockTagText: {
-    color: '#166534',
     fontSize: 11,
     fontWeight: '600',
   },
   cardTitle: {
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   cardSpec: {
     fontSize: 13.5,
@@ -389,7 +427,7 @@ const styles = StyleSheet.create({
   },
   priceText: {
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   waBtn: {
     flexDirection: 'row',
